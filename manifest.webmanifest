@@ -1,0 +1,16 @@
+{
+  "name": "粉雪預報 PowderCast",
+  "short_name": "粉雪預報",
+  "description": "雪場山頂與山腳的降雪預報",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1749b8",
+  "theme_color": "#1749b8",
+  "lang": "zh-Hant",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

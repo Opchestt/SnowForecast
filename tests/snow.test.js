@@ -1,0 +1,148 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  wetBulb, snowFraction, slr, splitPrecip, freezingLevel, freezingLevelFromSurface, windAt,
+  periodOf, addHours, addDays, localNow, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily,
+} from '../js/snow.js';
+import { norm, search, loadResorts } from '../js/resorts.js';
+
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} ${a} ≉ ${b}`);
+
+test('wet bulb: equals air temp when saturated, lower when dry', () => {
+  near(wetBulb(10, 100), 10, 0.3);
+  near(wetBulb(20, 50), 13.7, 0.3); // Stull's worked example
+  assert.ok(wetBulb(2, 60) < 0.5);
+});
+
+test('snow fraction: all snow below freezing, all rain when warm, mixed near 1 °C', () => {
+  assert.equal(snowFraction(-5, 90), 1);
+  assert.equal(snowFraction(0, 100), 1);
+  assert.equal(snowFraction(8, 90), 0);
+  const f = snowFraction(1, 95);
+  assert.ok(f > 0.2 && f < 0.8, `mixed ${f}`);
+  assert.ok(snowFraction(2, 50) > snowFraction(2, 95), 'dry air keeps snow falling at higher temps');
+});
+
+test('snow-to-liquid ratio rises as it gets colder, with fixed modes', () => {
+  assert.equal(slr(0), 8);
+  assert.equal(slr(-12), 18);
+  assert.ok(slr(-3) > slr(-1));
+  assert.equal(slr(-12, 'r10'), 10);
+  assert.equal(slr(-12, 'r7'), 7);
+});
+
+test('split precipitation into snow cm and rain mm', () => {
+  assert.deepEqual(splitPrecip(0, -5, 90), { snow: 0, rain: 0 });
+  assert.deepEqual(splitPrecip(null, -5, 90), { snow: null, rain: null });
+  const cold = splitPrecip(10, -12, 90);
+  near(cold.snow, 18, 1e-9); // 10 mm × 18 / 10
+  assert.equal(cold.rain, 0);
+  const warm = splitPrecip(10, 7, 90);
+  assert.equal(warm.snow, 0);
+  assert.equal(warm.rain, 10);
+});
+
+test('summit gets more snow than base from the same precipitation', () => {
+  const top = splitPrecip(5, -6, 90).snow;
+  const base = splitPrecip(5, 1.5, 90).snow;
+  assert.ok(top > base * 2, `${top} vs ${base}`);
+});
+
+test('freezing level from a profile', () => {
+  const prof = [{ z: 100, t: 6 }, { z: 800, t: 2 }, { z: 1500, t: -2 }, { z: 3000, t: -12 }];
+  near(freezingLevel(prof), 1150, 1);
+  assert.equal(freezingLevel([{ z: 100, t: -1 }, { z: 800, t: -5 }]), 0);
+  assert.equal(freezingLevel([{ z: 100, t: 3 }]), null);
+  near(freezingLevelFromSurface(3.25, 500), 1000, 1);
+});
+
+test('wind interpolation between levels keeps direction', () => {
+  const lv = [{ z: 800, ws: 10, wd: 270 }, { z: 1500, ws: 20, wd: 270 }, { z: 3000, ws: 30, wd: 270 }];
+  const w = windAt(1150, lv);
+  near(w.ws, 15, 1e-6);
+  near(w.wd, 270, 1e-6);
+  near(windAt(5000, lv).ws, 30, 1e-6);
+  const wrap = windAt(1150, [{ z: 800, ws: 10, wd: 350 }, { z: 1500, ws: 10, wd: 10 }]);
+  assert.ok(wrap.wd > 355 || wrap.wd < 5, `wraps through north: ${wrap.wd}`);
+});
+
+test('time helpers', () => {
+  assert.equal(addHours('2026-12-31T23:00', 2), '2027-01-01T01:00');
+  assert.equal(addDays('2026-03-01', -1), '2026-02-28');
+  assert.equal(localNow(9 * 3600, Date.UTC(2026, 11, 10, 15, 42)), '2026-12-11T00:00');
+});
+
+test('hours go to the right ski-day period', () => {
+  assert.deepEqual(periodOf('2026-12-10T07:00'), { date: '2026-12-10', slot: 0 });
+  assert.deepEqual(periodOf('2026-12-10T12:00'), { date: '2026-12-10', slot: 0 });
+  assert.deepEqual(periodOf('2026-12-10T13:00'), { date: '2026-12-10', slot: 1 });
+  assert.deepEqual(periodOf('2026-12-10T19:00'), { date: '2026-12-10', slot: 2 });
+  assert.deepEqual(periodOf('2026-12-11T00:00'), { date: '2026-12-10', slot: 2 });
+  assert.deepEqual(periodOf('2026-12-11T06:00'), { date: '2026-12-10', slot: 2 });
+  assert.deepEqual(periodOf('2026-12-11T07:00'), { date: '2026-12-11', slot: 0 });
+});
+
+function fakeHourly(hours, f) {
+  const time = [];
+  const cols = {};
+  for (let i = 0; i < hours; i++) {
+    const t = addHours('2026-12-10T00:00', i);
+    time.push(t);
+    const v = f(i, t);
+    for (const [k, x] of Object.entries(v)) (cols[k] ||= []).push(x);
+  }
+  return { time, ...cols };
+}
+
+test('rows, periods, daily totals and windows add up', () => {
+  // 1 mm/h for 48 h at -12 °C → 1.8 cm/h, then 24 h beyond the model horizon
+  const surf = fakeHourly(72, (i) => ({
+    temperature_2m: -12, relative_humidity_2m: 90, precipitation: i < 48 ? 1 : null,
+    cloud_cover: 100, wind_speed_10m: 3, wind_direction_10m: 315, wind_gusts_10m: 6,
+  }));
+  const rows = buildRows({ surf, upper: null, elev: 1200, role: 'top', baseElev: 300, baseTemps: surf.temperature_2m });
+  assert.equal(rows.length, 72);
+  near(rows[0].snow, 1.8, 1e-9);
+  assert.equal(rows[0].fl, 0); // -12 °C at the base: freezing everywhere
+  const ps = aggregatePeriods(rows);
+  const total = ps.reduce((s, p) => s + p.snow, 0);
+  near(total, 48 * 1.8, 1e-6);
+  assert.equal(ps[1].icon, 'snow-heavy');
+  const days = dailyTotals(ps);
+  near(days.reduce((s, d) => s + d.snow, 0), 48 * 1.8, 1e-6);
+  const w = sumWindow(rows, '2026-12-10T00:00', '2026-12-11T00:00');
+  near(w.value, 24 * 1.8, 1e-6);
+  assert.equal(w.complete, true);
+  const beyond = sumWindow(rows, '2026-12-11T12:00', '2026-12-12T12:00');
+  assert.equal(beyond.complete, false);
+  const after = aggregatePeriods(rows, '2026-12-10T12:00');
+  assert.equal(after[0].slot, 1);
+});
+
+test('model comparison reads suffixed variables', () => {
+  const h = fakeHourly(24, () => ({
+    temperature_2m_jma_msm: -4, relative_humidity_2m_jma_msm: 90, precipitation_jma_msm: 1,
+    temperature_2m_gfs_seamless: 3, relative_humidity_2m_gfs_seamless: 90, precipitation_gfs_seamless: 1,
+  }));
+  const msm = modelDaily(h, 'jma_msm', 'auto', null);
+  const gfs = modelDaily(h, 'gfs_seamless', 'auto', null);
+  const sum = (m) => [...m.values()].reduce((s, d) => s + d.snow, 0);
+  near(sum(msm), 24 * 1.2, 1e-6);
+  assert.ok(sum(gfs) < 1);
+});
+
+test('search understands Chinese, Japanese and English names', async () => {
+  const fs = await import('node:fs/promises');
+  const rows = JSON.parse(await fs.readFile(new URL('../data/resorts.json', import.meta.url), 'utf8'));
+  globalThis.fetch = async () => ({ json: async () => rows });
+  await loadResorts();
+  const first = (q) => search(q)[0]?.name || '';
+  assert.match(first('二世谷'), /Niseko/);
+  assert.match(first('野澤溫泉'), /Nozawa/);
+  assert.match(first('hakuba happo'), /Happo/);
+  assert.match(first('白馬八方'), /Happo/);
+  assert.match(first('藏王溫泉'), /Zao Onsen/);
+  assert.match(first('留壽都滑雪場'), /Rusutsu/);
+  assert.match(first('whistler'), /Whistler/);
+  assert.equal(norm('ニセコ・ユナイテッド'), norm('にせこユナイテッド'));
+});

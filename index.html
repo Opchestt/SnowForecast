@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>粉雪預報 PowderCast</title>
+<meta name="description" content="免費雪場降雪預報：分山頂、山腳顯示新雪量、氣溫、風與凍結高度，日本雪場可用氣象廳 MSM 5 km 模型，並可比較多個天氣模型。">
+<meta name="theme-color" content="#1749b8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://api.open-meteo.com" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <path id="cl" d="M7.4 17h9.4a3.7 3.7 0 0 0 .5-7.4 5.4 5.4 0 0 0-10.4 1.4A3 3 0 0 0 7.4 17z"/>
+    <g id="sn"><circle cx="12" cy="12" r="4.3"/><path d="M12 2.6v2.5M12 18.9v2.5M2.6 12h2.5M18.9 12h2.5M5.4 5.4l1.8 1.8M16.8 16.8l1.8 1.8M5.4 18.6l1.8-1.8M16.8 7.2l1.8-1.8" stroke-width="1.8" stroke-linecap="round"/></g>
+    <path id="mn" d="M15 3.4a8.4 8.4 0 1 0 5.6 13.7A7 7 0 0 1 15 3.4z"/>
+  </defs>
+  <symbol id="i-clear" viewBox="0 0 24 24"><use href="#sn" fill="#f0a500" stroke="#f0a500"/></symbol>
+  <symbol id="i-clear-night" viewBox="0 0 24 24"><use href="#mn" fill="#8fa5c6"/></symbol>
+  <symbol id="i-partly" viewBox="0 0 24 24"><g transform="translate(1 1) scale(.62)"><use href="#sn" fill="#f0a500" stroke="#f0a500"/></g><use href="#cl" transform="translate(2.5 3)" fill="#a9b8c8"/></symbol>
+  <symbol id="i-partly-night" viewBox="0 0 24 24"><g transform="translate(1 1) scale(.6)"><use href="#mn" fill="#8fa5c6"/></g><use href="#cl" transform="translate(2.5 3)" fill="#a9b8c8"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><use href="#cl" transform="translate(-2.2 -1) scale(1.18)" fill="#98a9bb"/></symbol>
+  <symbol id="i-snow" viewBox="0 0 24 24"><use href="#cl" transform="translate(0 -4)" fill="#98a9bb"/><g fill="#2a6ae0"><circle cx="8" cy="18" r="1.5"/><circle cx="12" cy="20.5" r="1.5"/><circle cx="16" cy="18" r="1.5"/></g></symbol>
+  <symbol id="i-snow-heavy" viewBox="0 0 24 24"><use href="#cl" transform="translate(0 -5)" fill="#6f8296"/><g fill="#1749b8"><circle cx="6.5" cy="16.5" r="1.5"/><circle cx="11" cy="16.5" r="1.5"/><circle cx="15.5" cy="16.5" r="1.5"/><circle cx="8.7" cy="20.5" r="1.5"/><circle cx="13.3" cy="20.5" r="1.5"/><circle cx="17.8" cy="20.5" r="1.5"/></g></symbol>
+  <symbol id="i-rain" viewBox="0 0 24 24"><use href="#cl" transform="translate(0 -4)" fill="#98a9bb"/><path d="M8.5 16.5l-1 3M12.5 16.5l-1 3M16.5 16.5l-1 3" stroke="#2f8fb0" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-rain-heavy" viewBox="0 0 24 24"><use href="#cl" transform="translate(0 -5)" fill="#6f8296"/><path d="M6.5 15l-1.4 4.5M10.5 15l-1.4 4.5M14.5 15l-1.4 4.5M18.5 15l-1.4 4.5" stroke="#1f7898" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-sleet" viewBox="0 0 24 24"><use href="#cl" transform="translate(0 -4)" fill="#98a9bb"/><circle cx="8.5" cy="18.5" r="1.5" fill="#2a6ae0"/><path d="M13 16.5l-1 3" stroke="#2f8fb0" stroke-width="1.8" stroke-linecap="round"/><circle cx="16.5" cy="18.5" r="1.5" fill="#2a6ae0"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 21l-5.5-8h3.6V3h3.8v10h3.6z" fill="currentColor"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"/></symbol>
+  <symbol id="i-peak" viewBox="0 0 24 24"><path d="M2 20L9.5 6l3.6 6.2L15.5 9 22 20z" fill="currentColor"/></symbol>
+</svg>
+
+<header class="topbar">
+  <a class="brand" href="./" aria-label="粉雪預報 首頁">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 27L12 9l4.6 8 3-4.4L30 27z" fill="#fff"/><path d="M12 9l-2.6 4.6 2.6-1.2 2.4 1.4z" fill="#bcd3ff"/><circle cx="24.5" cy="7.5" r="3" fill="#ff5a4e"/></svg>
+    <span><b>粉雪預報</b><small>PowderCast</small></span>
+  </a>
+  <div class="search" role="search">
+    <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="搜尋雪場：二世谷、白馬、野澤、Niseko…" aria-label="搜尋雪場" aria-controls="results" aria-expanded="false">
+    <div id="results" class="results" role="listbox" hidden></div>
+  </div>
+</header>
+
+<nav id="favs" class="favs" aria-label="收藏與熱門雪場"></nav>
+
+<main>
+  <section class="hero" aria-live="polite">
+    <div class="hero-in">
+      <div class="title-row">
+        <div>
+          <h1 id="name">載入中…</h1>
+          <p id="sub" class="sub"></p>
+        </div>
+        <button id="fav" class="fav" type="button" aria-pressed="false" title="加入收藏"><svg><use href="#i-star"/></svg><span>收藏</span></button>
+      </div>
+      <div class="elev-row">
+        <span id="elev" class="elev"></span>
+        <button id="edit-elev" class="link" type="button">調整標高</button>
+      </div>
+      <form id="elev-form" class="elev-form" hidden>
+        <label>山頂 <input id="ef-top" type="number" inputmode="numeric" min="0" max="9000" required> m</label>
+        <label>山腳 <input id="ef-base" type="number" inputmode="numeric" min="0" max="9000" required> m</label>
+        <button type="submit">套用</button>
+        <button id="ef-reset" type="button" class="ghost">還原</button>
+      </form>
+      <div id="board" class="board"></div>
+      <p id="powder" class="powder" hidden></p>
+    </div>
+  </section>
+
+  <section class="controls band" aria-label="設定">
+    <label>天氣模型
+      <select id="model"></select>
+    </label>
+    <label>雪水比
+      <select id="mode"></select>
+    </label>
+    <p id="model-note" class="note"></p>
+  </section>
+
+  <section class="band">
+    <div class="sec-head">
+      <h2>每日新雪量</h2>
+      <p class="legend"><span><i class="k k-top"></i> 山頂</span><span><i class="k k-base"></i> 山腳</span><span><span class="drop">雨</span> 山腳降雨 mm</span></p>
+    </div>
+    <div id="daily" class="daily"></div>
+  </section>
+
+  <section class="band">
+    <div class="sec-head">
+      <h2>逐時段預報</h2>
+      <div id="tabs" class="tabs" role="tablist" aria-label="標高"></div>
+    </div>
+    <div id="detail" class="scroll detail-wrap"></div>
+    <p class="note">時段：上午 06–12、下午 12–18、夜間 18–翌日 06（當地時間）。風速在山頂為自由大氣風（由高空層內插），山腳為地面 10 m 風。</p>
+  </section>
+
+  <section class="band">
+    <div class="sec-head">
+      <h2>模型比較</h2>
+      <p class="legend">每格：<b>山頂</b> / 山腳 新雪 cm</p>
+    </div>
+    <div id="compare" class="scroll"></div>
+    <p class="note">同一套計算方式，只換天氣模型。各模型差距大時，代表預報不確定性高。</p>
+  </section>
+
+  <section class="band about">
+    <h2>怎麼算的</h2>
+    <div class="cols">
+      <div>
+        <h3>山頂與山腳</h3>
+        <p>對同一座標各要一次預報，並指定山頂與山腳的標高，Open-Meteo 會依標高修正氣溫。接著用各自的氣溫和濕度算出濕球溫度，決定降水是雪還是雨，再乘上雪水比換成積雪公分數。所以常見「山頂下雪、山腳下雨」也會反映出來。</p>
+      </div>
+      <div>
+        <h3>雪水比</h3>
+        <p>1 mm 的降水大約等於 0.6–1.9 cm 的雪：接近 0 °C 的濕雪較重（約 6–8:1），-10 °C 上下的粉雪最蓬鬆（約 16–19:1）。預設依氣溫自動估算，也可改成固定 10:1 或保守的 7:1。</p>
+      </div>
+      <div>
+        <h3>日本的 MSM 模型</h3>
+        <p>氣象廳的 MSM 解析度 5 km、每 3 小時更新，對日本海側的海效應降雪和山區地形掌握比 13–25 km 的全球模型好，但只預報約 3–4 天。日本雪場預設用「JMA 無縫」：前幾天用 MSM，之後接 GSM。</p>
+      </div>
+      <div>
+        <h3>限制</h3>
+        <p>模型網格仍比山小，迎風坡的地形加強降雪常被低估，局部雪帶的位置也可能偏移。請把數字當趨勢參考，出發前再看雪場官方雪況與氣象廳警特報。</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>天氣資料：<a href="https://open-meteo.com/" rel="noopener">Weather data by Open-Meteo.com</a>（CC BY 4.0；模型來源 JMA、ECMWF、NOAA、DWD、UK Met Office 等）。雪場位置與標高：<a href="https://openskimap.org/" rel="noopener">OpenSkiMap</a>，© <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>（ODbL）。</p>
+  <p>本站為個人非商業用途，預報僅供參考。</p>
+</footer>
+
+<dialog id="custom" class="dlg">
+  <form id="custom-form" method="dialog">
+    <h2>自訂地點</h2>
+    <p class="note">找不到的雪場或想看特定山頭，可以直接輸入座標（Google 地圖長按即可複製）。</p>
+    <label>名稱 <input id="cf-name" required maxlength="60"></label>
+    <label>座標（緯度, 經度）<input id="cf-ll" required placeholder="36.70, 137.82" inputmode="decimal"></label>
+    <div class="two">
+      <label>山頂標高 m <input id="cf-top" type="number" required min="0" max="9000"></label>
+      <label>山腳標高 m <input id="cf-base" type="number" required min="0" max="9000"></label>
+    </div>
+    <p id="cf-err" class="err" hidden></p>
+    <div class="dlg-actions">
+      <button type="button" class="ghost" id="cf-cancel">取消</button>
+      <button type="submit" id="cf-ok">查看預報</button>
+    </div>
+  </form>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
