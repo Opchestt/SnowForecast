@@ -151,6 +151,21 @@ export function pick(hourly, name, model) {
 }
 
 /**
+ * Merge several models into one hourly block: each hour comes whole from the first
+ * model in `models` that has a value for `keyVar` then. `source` names that model.
+ */
+export function stitch(hourly, models, vars, keyVar) {
+  const out = { time: hourly.time, source: [] };
+  for (const v of vars) out[v] = [];
+  hourly.time.forEach((_, i) => {
+    const m = models.find((mm) => num(pick(hourly, keyVar, mm)[i]) != null) ?? null;
+    out.source.push(m);
+    for (const v of vars) out[v].push(m ? num(pick(hourly, v, m)[i]) ?? null : null);
+  });
+  return out;
+}
+
+/**
  * Hourly rows for one elevation.
  * surf: Open-Meteo hourly block for this elevation; upper: hourly block of
  * pressure-level data (or null); role: 'top' | 'mid' | 'base'.
@@ -200,7 +215,7 @@ export function buildRows({ surf, upper, model, upperModel, elev, role, mode = '
       wd = free.wd;
     }
     return {
-      time: tm, t, rh, p, snow, rain, ws, wd, gust: num(G[i]), cloud: num(CC[i]), fl,
+      time: tm, t, rh, p, snow, rain, ws, wd, gust: num(G[i]), cloud: num(CC[i]), fl, src: surf.source?.[i] ?? null,
     };
   });
 }
@@ -208,7 +223,7 @@ export function buildRows({ surf, upper, model, upperModel, elev, role, mode = '
 function emptyPeriod(date, slot) {
   return {
     date, slot, n: 0, missing: 0, snow: 0, rain: 0, precip: 0, tMin: null, tMax: null,
-    wsMax: null, wd: null, gustMax: null, cloudSum: 0, cloudN: 0, flSum: 0, flN: 0,
+    wsMax: null, wd: null, gustMax: null, cloudSum: 0, cloudN: 0, flSum: 0, flN: 0, srcN: {},
   };
 }
 
@@ -226,6 +241,7 @@ export function aggregatePeriods(rows, after = null) {
       continue;
     }
     a.n++;
+    if (r.src) a.srcN[r.src] = (a.srcN[r.src] || 0) + 1;
     a.snow += r.snow;
     a.rain += r.rain;
     a.precip += r.p;
@@ -254,6 +270,7 @@ export function aggregatePeriods(rows, after = null) {
       ...a,
       cloud: a.cloudN ? a.cloudSum / a.cloudN : null,
       fl: a.flN ? a.flSum / a.flN : null,
+      src: Object.entries(a.srcN).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null,
       icon: periodIcon(a),
     }));
 }

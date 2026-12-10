@@ -1,5 +1,5 @@
 // Open-Meteo client: free, no API key, CORS enabled. https://open-meteo.com
-import { LEVELS } from './snow.js';
+import { LEVELS, stitch } from './snow.js';
 
 const BASE = 'https://api.open-meteo.com/v1/forecast';
 
@@ -21,13 +21,16 @@ export const MODELS = {
   best_match: { name: 'Open-Meteo 自動', short: '自動', res: '依地區', days: 16, note: '由 Open-Meteo 依地區挑選模式' },
 };
 
-export function defaultModel(cc) {
-  return cc === 'JP' ? 'jma_seamless' : 'best_match';
-}
-
-export function mainModelChoices(cc) {
-  const all = Object.keys(MODELS);
-  return cc === 'JP' ? all : all.filter((m) => MODELS[m].region !== 'JP');
+/**
+ * Which models make up the main forecast, best first, for each time range.
+ * Japan: JMA MSM (5 km) while it lasts (~78 h), then ECMWF IFS (9 km) to ~15 days.
+ * Elsewhere: Open-Meteo's best_match, which already chains the best regional
+ * high-resolution model into a global one.
+ */
+export function mainPlan(cc) {
+  return cc === 'JP'
+    ? [{ id: 'jma_msm', upper: 'jma_msm' }, { id: 'ecmwf_ifs', upper: 'ecmwf_ifs025' }]
+    : [{ id: 'best_match', upper: 'best_match' }];
 }
 
 export function comparisonModels(cc) {
@@ -68,27 +71,57 @@ async function getJSON(params) {
 
 const common = (days) => ({ timezone: 'auto', forecast_days: days, wind_speed_unit: 'ms' });
 
+export const FORECAST_DAYS = 16; // ECMWF IFS runs to 15 days, GFS (inside best_match) to 16
+export const COMPARE_DAYS = 10;
+
 /**
  * Main forecast: surface data at each elevation (one location per elevation),
- * plus pressure-level data once for the place.
+ * plus pressure-level data once for the place, each stitched across the plan's models.
  */
-export async function fetchForecast({ lat, lon }, elevs, modelId) {
-  const m = MODELS[modelId] || MODELS.best_match;
+export async function fetchForecast({ lat, lon }, elevs, plan) {
+  const ids = plan.map((p) => p.id);
+  const ups = [...new Set(plan.map((p) => p.upper))];
   const surfReq = getJSON({
     latitude: elevs.map(() => lat).join(','),
     longitude: elevs.map(() => lon).join(','),
     elevation: elevs.join(','),
     hourly: SURFACE.join(','),
-    models: modelId,
+    models: ids.join(','),
     past_days: 2,
-    ...common(10),
+    ...common(FORECAST_DAYS),
   });
-  const upperModel = m.upper || modelId;
   const upperReq = getJSON({
-    latitude: lat, longitude: lon, hourly: UPPER.join(','), models: upperModel, past_days: 2, ...common(10),
+    latitude: lat, longitude: lon, hourly: UPPER.join(','), models: ups.join(','), past_days: 2, ...common(FORECAST_DAYS),
   }).catch(() => null); // freezing level and summit wind fall back to surface values
   const [surf, upper] = await Promise.all([surfReq, upperReq]);
-  return { surf: Array.isArray(surf) ? surf : [surf], upper, model: modelId, upperModel };
+  const locs = Array.isArray(surf) ? surf : [surf];
+  return {
+    surf: locs.map((l) => ({ ...l, hourly: stitch(l.hourly, ids, SURFACE, 'precipitation') })),
+    upper: upper ? { ...upper, hourly: stitch(upper.hourly, ups, UPPER, 'temperature_850hPa') } : null,
+  };
+}
+
+/** When each model last ran (Unix seconds), from Open-Meteo's model metadata. */
+export async function fetchRunTimes(models) {
+  const out = {};
+  await Promise.all(models.filter((m) => m !== 'best_match').map(async (m) => {
+    const url = `https://api.open-meteo.com/data/${m}/static/meta.json`;
+    const hit = cache.get(url);
+    if (hit && Date.now() - hit.t < TTL) {
+      out[m] = hit.data;
+      return;
+    }
+    try {
+      const res = await fetch(url);
+      if (!res.ok) return;
+      const d = await res.json();
+      out[m] = { init: d.last_run_initialisation_time, ready: d.last_run_availability_time, every: d.update_interval_seconds };
+      cache.set(url, { t: Date.now(), data: out[m] });
+    } catch {
+      // optional information only
+    }
+  }));
+  return out;
 }
 
 /** Several models at the summit and base, for the comparison table. */
@@ -99,7 +132,7 @@ export async function fetchComparison({ lat, lon }, elevs, models) {
     elevation: elevs.join(','),
     hourly: 'temperature_2m,relative_humidity_2m,precipitation',
     models: models.join(','),
-    ...common(7),
+    ...common(COMPARE_DAYS),
   });
   return Array.isArray(data) ? data : [data];
 }

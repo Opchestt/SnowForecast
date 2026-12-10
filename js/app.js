@@ -1,9 +1,9 @@
 import {
-  MODELS, defaultModel, mainModelChoices, comparisonModels, fetchForecast, fetchComparison,
+  MODELS, mainPlan, comparisonModels, fetchForecast, fetchComparison, fetchRunTimes, COMPARE_DAYS,
 } from './api.js';
 import {
   SLR_MODES, SLOTS, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
-  addHours, addDays, pick,
+  addHours, addDays,
 } from './snow.js';
 import {
   loadResorts, findById, findByName, search, displayName, regionLabel, PRESETS,
@@ -34,13 +34,13 @@ const store = {
 
 const state = {
   resort: null,
-  model: null,
+  plan: [],
+  runs: {},
   mode: store.get('mode', 'auto'),
   tab: store.get('tab', 'top'),
   favs: store.get('favs', []),
   over: store.get('over', {}),
   custom: store.get('custom', []),
-  models: store.get('models', {}),
   fc: null,
   cmp: null,
   data: null,
@@ -74,7 +74,7 @@ function elevs(r) {
   return { top, base, mid: Math.round((top + base) / 2) };
 }
 
-const regionKey = (r) => (r.cc === 'JP' ? 'JP' : 'other');
+const REFRESH_MS = 30 * 60 * 1000; // re-fetch when the data is older than this
 
 // ---------------------------------------------------------------- selection
 
@@ -83,8 +83,8 @@ async function show(r) {
   store.set('last', r.id);
   const hash = `#r-${r.id}`;
   if (location.hash !== hash) history.replaceState(null, '', hash);
-  const saved = state.models[regionKey(r)];
-  state.model = saved && mainModelChoices(r.cc).includes(saved) ? saved : defaultModel(r.cc);
+  state.plan = mainPlan(r.cc);
+  state.runs = {};
   document.title = `${displayName(r).main}｜粉雪預報`;
   renderHead();
   renderControls();
@@ -92,50 +92,62 @@ async function show(r) {
   await load();
 }
 
-async function load() {
+async function load({ quiet = false } = {}) {
   const r = state.resort;
   const my = ++state.req;
   const e = elevs(r);
-  state.fc = null;
-  state.cmp = null;
-  $('board').innerHTML = ['top', 'base'].map((k) => `<article class="card skeleton"><h3>${ROLE[k]} <span>${e[k]} m</span></h3><div class="big"><b>–</b><small>cm</small></div><p class="big-lbl">載入預報中…</p></article>`).join('');
-  $('powder').hidden = true;
-  $('daily').innerHTML = '<p class="loading">載入中…</p>';
-  $('detail').innerHTML = '<p class="loading" style="padding:20px">載入中…</p>';
-  $('compare').innerHTML = '<p class="loading">載入各模型資料中…</p>';
-
+  fetchRunTimes(state.plan.map((p) => p.id)).then((runs) => {
+    if (my !== state.req) return;
+    state.runs = runs;
+    renderPlan();
+  });
+  if (!quiet) showLoading(e);
   // Settle now so a failure here is never an unhandled rejection while the main request runs.
   const cmpReq = fetchComparison(r, [e.top, e.base], comparisonModels(r.cc))
     .then((data) => ({ data }), (error) => ({ error }));
   try {
-    const fc = await fetchForecast(r, [e.top, e.mid, e.base], state.model);
+    const fc = await fetchForecast(r, [e.top, e.mid, e.base], state.plan);
     if (my !== state.req) return;
-    state.fc = fc;
+    state.fc = { ...fc, fetched: new Date() };
     compute();
     renderForecast();
   } catch (err) {
     if (my !== state.req) return;
+    if (quiet && state.data) return; // keep showing the last good forecast
     renderFail(err);
   }
   const { data, error } = await cmpReq;
   if (my !== state.req) return;
   if (error) {
-    $('compare').innerHTML = `<p class="fail">模型比較載入失敗：${esc(error.message)}</p>`;
+    if (!(quiet && state.cmp)) $('compare').innerHTML = `<p class="fail">模型比較載入失敗：${esc(error.message)}</p>`;
     return;
   }
   state.cmp = data;
   renderCompare();
 }
 
+function showLoading(e) {
+  state.fc = null;
+  state.cmp = null;
+  state.data = null;
+  renderPlan();
+  renderNote();
+  $('board').innerHTML = ['top', 'base'].map((k) => `<article class="card skeleton"><h3>${ROLE[k]} <span>${e[k]} m</span></h3><div class="big"><b>–</b><small>cm</small></div><p class="big-lbl">載入預報中…</p></article>`).join('');
+  $('powder').hidden = true;
+  $('daily').innerHTML = '<p class="loading">載入中…</p>';
+  $('detail').innerHTML = '<p class="loading" style="padding:20px">載入中…</p>';
+  $('compare').innerHTML = '<p class="loading">載入各模型資料中…</p>';
+}
+
 function compute() {
-  const { surf, upper, model, upperModel } = state.fc;
+  const { surf, upper } = state.fc;
   const e = elevs(state.resort);
   const roles = ['top', 'mid', 'base'];
-  const baseTemps = pick(surf[2].hourly, 'temperature_2m', model);
+  const baseTemps = surf[2].hourly.temperature_2m;
   const rows = {};
   roles.forEach((role, k) => {
     rows[role] = buildRows({
-      surf: surf[k].hourly, upper: upper?.hourly || null, model, upperModel, elev: e[role], role,
+      surf: surf[k].hourly, upper: upper?.hourly || null, elev: e[role], role,
       mode: state.mode, baseElev: e.base, baseTemps,
     });
   });
@@ -147,7 +159,7 @@ function compute() {
       break;
     }
   }
-  state.data = { rows, now, end, fetched: new Date() };
+  state.data = { rows, now, end, fetched: state.fc.fetched, offset: surf[0].utc_offset_seconds };
 }
 
 // ---------------------------------------------------------------- rendering
@@ -167,23 +179,41 @@ function renderHead() {
 }
 
 function renderControls() {
-  const r = state.resort;
-  $('model').innerHTML = mainModelChoices(r.cc).map((id) => {
-    const m = MODELS[id];
-    return `<option value="${id}"${id === state.model ? ' selected' : ''}>${esc(m.name)}（${m.res}）</option>`;
-  }).join('');
+  renderPlan();
   $('mode').innerHTML = Object.entries(SLR_MODES)
     .map(([k, v]) => `<option value="${k}"${k === state.mode ? ' selected' : ''}>${v}</option>`).join('');
   renderNote();
 }
 
-function renderNote() {
-  const m = MODELS[state.model];
-  let txt = m.note;
+/** A Unix time as "12/10 12時" in the resort's time zone. */
+function runLabel(unix) {
+  const off = state.data?.offset ?? -new Date().getTimezoneOffset() * 60;
+  const t = new Date((unix + off) * 1000).toISOString();
+  return `${Number(t.slice(5, 7))}/${Number(t.slice(8, 10))} ${Number(t.slice(11, 13))}時`;
+}
+
+function renderPlan() {
   const d = state.data;
-  if (d?.end) txt += `。預報至 ${timeLabel(d.end)}（當地）`;
-  if (d) txt += `，資料取得於 ${d.fetched.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}`;
-  $('model-note').textContent = txt;
+  $('plan').innerHTML = state.plan.map((p) => {
+    const m = MODELS[p.id];
+    const bits = [m.res];
+    if (d) {
+      const last = d.rows.top.filter((x) => x.src === p.id && x.time > d.now).pop();
+      bits.push(last ? `至 ${timeLabel(last.time)}` : '這次沒有資料');
+    }
+    const run = state.runs[p.id];
+    if (run?.init) bits.push(`${runLabel(run.init)} 起報`);
+    return `<div class="step"><b>${esc(m.name)}</b><span>${bits.join('・')}</span></div>`;
+  }).join('<span class="arr" aria-hidden="true">→</span>');
+}
+
+function renderNote() {
+  const d = state.data;
+  const parts = [];
+  if (state.plan.length === 1) parts.push(MODELS[state.plan[0].id].note);
+  else parts.push('MSM 每 3 小時、ECMWF 每 6 小時出新的一輪');
+  if (d) parts.push(`資料取得於 ${d.fetched.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}，頁面開著時每 30 分鐘自動更新`);
+  $('model-note').textContent = `${parts.join('；')}。`;
 }
 
 function renderFavs() {
@@ -208,6 +238,7 @@ function renderFail(err) {
 }
 
 function renderForecast() {
+  renderPlan();
   renderNote();
   renderBoard();
   renderDaily();
@@ -236,6 +267,7 @@ function renderBoard() {
       <div class="mini">
         <div><b>${win(rr, now, addHours(now, 72))}<small>cm</small></b><span>未來 72 小時</span></div>
         <div><b>${win(rr, now, addHours(now, 168))}<small>cm</small></b><span>未來 7 天</span></div>
+        <div><b>${win(rr, now, addHours(now, 336))}<small>cm</small></b><span>未來 14 天</span></div>
         <div><b>${win(rr, addHours(now, -48), now)}<small>cm</small></b><span>過去 48 小時</span></div>
       </div>
       <p class="now">現在 ${[temp, wind].filter(Boolean).join('・')}</p>
@@ -267,10 +299,10 @@ function renderDaily() {
   const max = Math.max(10, ...top.map((d) => d.snow), ...[...base.values()].map((d) => d.snow));
   const today = now.slice(0, 10);
   const bar = (cls, v) => `<div class="bar ${cls}"><span>${v >= 0.5 ? Math.round(v) : ''}</span><i style="height:calc((100% - 22px) * ${(v / max).toFixed(3)})"></i></div>`;
-  $('daily').innerHTML = top.map((d) => {
+  $('daily').innerHTML = top.map((d, idx) => {
     const b = base.get(d.date) || { snow: 0, rain: 0 };
     const wd = weekday(d.date);
-    const cls = ['day', wd === 0 || wd === 6 ? 'we' : '', d.missing ? 'partial' : ''].filter(Boolean).join(' ');
+    const cls = ['day', wd === 0 || wd === 6 ? 'we' : '', d.missing ? 'partial' : '', idx >= 7 ? 'far' : ''].filter(Boolean).join(' ');
     const label = d.date === today ? '今天' : d.date === addDays(today, 1) ? '明天' : `週${WEEK[wd]}`;
     return `<div class="${cls}" title="${dayLabel(d.date)} 山頂 ${cm(d.snow)} cm、山腳 ${cm(b.snow)} cm${d.missing ? '（只有部分時段資料）' : ''}">
       <div class="bars">${bar('t', d.snow)}${bar('b', b.snow)}</div>
@@ -309,6 +341,7 @@ function renderDetail() {
       <tr><th class="rl">時段</th>${ps.map((p, i) => `<th class="sl${first(p, i) ? ' first' : ''}">${SLOTS[p.slot]}</th>`).join('')}</tr>
     </thead>
     <tbody>
+      ${state.plan.length > 1 ? row('模型', (p, i) => td(p, i, 'src', esc(MODELS[p.src]?.short ?? ''))) : ''}
       ${row('天氣', (p, i) => td(p, i, 'ic', `<svg role="img" aria-label="${ICON_LABEL[p.icon]}"><use href="#i-${p.icon}"/></svg>`, ICON_LABEL[p.icon]))}
       ${row('新雪 cm', (p, i) => td(p, i, `sn ${snowLevel(p.snow)}`, snowCell(p.snow), p.missing ? `只有 ${p.n} 小時資料` : ''))}
       ${row('降雨 mm', (p, i) => td(p, i, 'rn', p.rain >= 0.3 ? (p.rain < 1 ? '<1' : Math.round(p.rain)) : ''))}
@@ -327,7 +360,7 @@ function renderCompare() {
   const models = comparisonModels(state.resort.cc);
   const now = localNow(cmp[0].utc_offset_seconds);
   const today = now.slice(0, 10);
-  const days = Array.from({ length: 7 }, (_, i) => addDays(today, i));
+  const days = Array.from({ length: COMPARE_DAYS }, (_, i) => addDays(today, i));
   const table = models.map((m) => ({
     m,
     top: modelDaily(cmp[0].hourly, m, state.mode, now),
@@ -355,10 +388,10 @@ function renderCompare() {
   const rowsHtml = table.map((tbl) => {
     const info = MODELS[tbl.m];
     const tot = totals(tbl);
-    const hl = tbl.m === state.model ? ' class="hl"' : '';
+    const hl = state.plan.some((p) => p.id === tbl.m) ? ' class="hl"' : '';
     return `<tr${hl}><th class="m" scope="row">${esc(info.name)}<small>${info.res}</small></th>
       ${days.map((d) => cell(tbl.top.get(d), tbl.base.get(d))).join('')}
-      <td class="tot"><b>${cm(tot.t)}</b> <span>/ ${cm(tot.b)}</span>${tot.n < 7 ? `<br><span>（約 ${Math.max(1, tot.n)} 天）</span>` : ''}</td></tr>`;
+      <td class="tot"><b>${cm(tot.t)}</b> <span>/ ${cm(tot.b)}</span>${tot.n < days.length ? `<br><span>（約 ${Math.max(1, tot.n)} 天）</span>` : ''}</td></tr>`;
   }).join('');
   const avg = days.map((d) => {
     const ok = table.filter((tbl) => {
@@ -371,7 +404,7 @@ function renderCompare() {
     return `<td><b>${cm(t)}</b> <span>/ ${cm(b)}</span></td>`;
   }).join('');
   $('compare').innerHTML = `<table class="cmp">
-    <thead><tr><th class="m">模型</th>${days.map((d, i) => `<th>${i === 0 ? '今天' : dayLabel(d)}</th>`).join('')}<th>7 天合計</th></tr></thead>
+    <thead><tr><th class="m">模型</th>${days.map((d, i) => `<th>${i === 0 ? '今天' : dayLabel(d)}</th>`).join('')}<th>${days.length} 天合計</th></tr></thead>
     <tbody>${rowsHtml}<tr class="avg"><th class="m" scope="row">平均<small>資料完整的模型</small></th>${avg}<td class="tot"></td></tr></tbody>
   </table>`;
 }
@@ -468,12 +501,6 @@ function bind() {
     renderFavs();
   });
 
-  $('model').addEventListener('change', (e) => {
-    state.model = e.target.value;
-    state.models[regionKey(state.resort)] = state.model;
-    store.set('models', state.models);
-    load();
-  });
   $('mode').addEventListener('change', (e) => {
     state.mode = e.target.value;
     store.set('mode', state.mode);
@@ -561,8 +588,17 @@ function bind() {
   });
 }
 
+// Forecasts refresh on their own: when the page comes back into view, and every
+// few minutes while it stays open, once the data is older than REFRESH_MS.
+function refreshIfStale() {
+  if (document.visibilityState !== 'visible' || !state.data || !state.resort) return;
+  if (Date.now() - state.data.fetched.getTime() > REFRESH_MS) load({ quiet: true });
+}
+
 async function init() {
   bind();
+  document.addEventListener('visibilitychange', refreshIfStale);
+  setInterval(refreshIfStale, 5 * 60 * 1000);
   try {
     await loadResorts();
   } catch (err) {

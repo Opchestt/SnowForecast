@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   wetBulb, snowFraction, slr, splitPrecip, freezingLevel, freezingLevelFromSurface, windAt,
-  periodOf, addHours, addDays, localNow, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily,
+  periodOf, addHours, addDays, localNow, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, stitch,
 } from '../js/snow.js';
 import { norm, search, loadResorts } from '../js/resorts.js';
 
@@ -133,6 +133,23 @@ test('freezing level ignores levels extrapolated below the base', () => {
   near(rows[0].fl, 1200, 1); // 2 °C at 1000 m, -4 °C at 1600 m → 0 °C at 1200 m
   const cold = buildRows({ surf: { ...surf, temperature_2m: [-1.3, -1.3] }, upper, elev: 750, role: 'base', baseElev: 750, baseTemps: [-1.3, -1.3] });
   near(cold.at(0).fl, 550, 1); // below the base: lapse rate from the base temperature
+});
+
+test('stitching uses MSM while it lasts, then ECMWF', () => {
+  const h = fakeHourly(6, (i) => ({
+    precipitation_jma_msm: i < 3 ? 1 : null, temperature_2m_jma_msm: i < 3 ? -5 : null,
+    precipitation_ecmwf_ifs: 2, temperature_2m_ecmwf_ifs: -8,
+  }));
+  const out = stitch(h, ['jma_msm', 'ecmwf_ifs'], ['precipitation', 'temperature_2m'], 'precipitation');
+  assert.deepEqual(out.source, ['jma_msm', 'jma_msm', 'jma_msm', 'ecmwf_ifs', 'ecmwf_ifs', 'ecmwf_ifs']);
+  assert.deepEqual(out.precipitation, [1, 1, 1, 2, 2, 2]);
+  assert.deepEqual(out.temperature_2m, [-5, -5, -5, -8, -8, -8]);
+  const rows = buildRows({ surf: out, upper: null, elev: 1000, role: 'top' });
+  const ps = aggregatePeriods(rows);
+  assert.equal(ps[0].src, 'jma_msm');
+  // one model, unsuffixed keys (what Open-Meteo returns for a single model)
+  const single = stitch({ time: ['a'], precipitation: [0.5] }, ['best_match'], ['precipitation'], 'precipitation');
+  assert.deepEqual(single, { time: ['a'], source: ['best_match'], precipitation: [0.5] });
 });
 
 test('model comparison reads suffixed variables', () => {

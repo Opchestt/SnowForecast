@@ -75,14 +75,15 @@
     </div>
   </section>
 
-  <section class="controls band" aria-label="設定">
-    <label>天氣模型
-      <select id="model"></select>
-    </label>
+  <section class="controls band" aria-label="預報來源與設定">
+    <div class="plan">
+      <span class="plan-lbl">預報模型（自動選擇）</span>
+      <div id="plan" class="plan-steps"></div>
+      <p id="model-note" class="note"></p>
+    </div>
     <label>雪水比
       <select id="mode"></select>
     </label>
-    <p id="model-note" class="note"></p>
   </section>
 
   <section class="band">
@@ -91,6 +92,7 @@
       <p class="legend"><span><i class="k k-top"></i> 山頂</span><span><i class="k k-base"></i> 山腳</span><span><span class="drop">雨</span> 山腳降雨 mm</span></p>
     </div>
     <div id="daily" class="daily"></div>
+    <p class="note">淡色的日子（第 8 天以後）準確度明顯下降，只適合看趨勢，例如「下週中可能有一波冷氣團」。</p>
   </section>
 
   <section class="band">
@@ -123,8 +125,8 @@
         <p>1 mm 的降水大約等於 0.6–1.9 cm 的雪：接近 0 °C 的濕雪較重（約 6–8:1），-10 °C 上下的粉雪最蓬鬆（約 16–19:1）。預設依氣溫自動估算，也可改成固定 10:1 或保守的 7:1。</p>
       </div>
       <div>
-        <h3>日本的 MSM 模型</h3>
-        <p>氣象廳的 MSM 解析度 5 km、每 3 小時更新，對日本海側的海效應降雪和山區地形掌握比 13–25 km 的全球模型好，但只預報約 3–4 天。日本雪場預設用「JMA 無縫」：前幾天用 MSM，之後接 GSM。</p>
+        <h3>用哪個模型</h3>
+        <p>日本雪場前約 3 天用氣象廳 MSM（5 km、每 3 小時更新），它對日本海側的海效應降雪和山區地形掌握最好；之後接 ECMWF IFS（9 km），是公認最準的全球模型，可預報到約 15 天。其他地區由 Open-Meteo 依地區自動挑選。逐時段表的「模型」列會標出每個時段用的是哪一個。</p>
       </div>
       <div>
         <h3>限制</h3>
