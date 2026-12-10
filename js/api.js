@@ -48,7 +48,7 @@ const UPPER = LEVELS.flatMap((l) => [`temperature_${l}hPa`, `geopotential_height
 const cache = new Map();
 const TTL = 20 * 60 * 1000;
 
-async function getJSON(params) {
+export async function getJSON(params) {
   const url = `${BASE}?${new URLSearchParams(params)}`;
   const hit = cache.get(url);
   if (hit && Date.now() - hit.t < TTL) return hit.data;

@@ -35,6 +35,8 @@
   <symbol id="i-sleet" viewBox="0 0 24 24"><use href="#cl" transform="translate(0 -5.5)" fill="#98a9bb"/><use href="#fk" transform="translate(8 18.3) scale(1)" stroke="#1f63e0"/><path d="M16.5 15.5l-1.2 4" stroke="#2f8fb0" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M12 21l-5.5-8h3.6V3h3.8v10h3.6z" fill="currentColor"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-flake" viewBox="-4 -4 8 8"><use href="#fk" stroke="currentColor" transform="scale(1.25)"/></symbol>
   <symbol id="i-peak" viewBox="0 0 24 24"><path d="M2 20L9.5 6l3.6 6.2L15.5 9 22 20z" fill="currentColor"/></symbol>
 </svg>
 
@@ -49,7 +51,26 @@
   </div>
 </header>
 
-<nav id="favs" class="favs" aria-label="收藏與熱門雪場"></nav>
+<nav class="quick" aria-label="收藏與降雪排行">
+  <div class="quick-row">
+    <button type="button" class="tg" id="tg-favs" aria-expanded="true" aria-controls="favs"><svg aria-hidden="true"><use href="#i-star"/></svg>收藏<span id="fav-n" class="n"></span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
+    <button type="button" class="tg" id="tg-rank" aria-expanded="false" aria-controls="rank"><svg aria-hidden="true"><use href="#i-flake"/></svg>降雪排行<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
+    <div id="favs" class="favs"></div>
+  </div>
+  <section id="rank" class="rank" hidden aria-labelledby="rank-h">
+    <div class="rank-in">
+      <div class="rank-head">
+        <h2 id="rank-h">哪裡下最多雪</h2>
+        <div class="segs">
+          <div id="rank-reg" class="seg" role="group" aria-label="地區"></div>
+          <div id="rank-win" class="seg" role="group" aria-label="期間"></div>
+        </div>
+      </div>
+      <ol id="rank-list" class="rank-list"></ol>
+      <p id="rank-note" class="rank-note"></p>
+    </div>
+  </section>
+</nav>
 
 <main>
   <section class="hero" aria-live="polite">

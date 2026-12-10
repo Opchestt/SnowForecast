@@ -89,6 +89,10 @@ export async function loadResorts() {
   return list;
 }
 
+export function allResorts() {
+  return list || [];
+}
+
 export function findById(id) {
   return list?.find((r) => r.id === id) || null;
 }
@@ -115,6 +119,5 @@ export function search(query, limit = 30) {
   return hits.sort((a, b) => b.score - a.score).slice(0, limit).map((h) => h.r);
 }
 
-// Quick picks shown before anything is saved as a favourite.
-export const PRESETS = ['7467b4b9', '24ee5141', 'dc149ee3', 'e1974296', '081b92dc', '071cfb85', 'c841118d',
-  'e2843e4c', 'f80221da', '9be8e301', '7cfdd8cc', 'a1014f93'];
+// Shown on a first visit, before any resort has been opened.
+export const DEFAULT_ID = '7467b4b9'; // Niseko United

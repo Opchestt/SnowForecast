@@ -6,9 +6,12 @@ import {
   addHours, addDays,
 } from './snow.js';
 import {
-  loadResorts, findById, findByName, search, displayName, regionLabel, PRESETS,
+  loadResorts, allResorts, findById, findByName, search, displayName, regionLabel, DEFAULT_ID,
 } from './resorts.js';
 import { observe, providerFor, SOURCES } from './obs.js';
+import {
+  REGIONS, WINDOWS, regionOf, fetchRanking, ranked, rankingAge,
+} from './rank.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -47,6 +50,11 @@ const state = {
   data: null,
   req: 0,
   obsReq: 0,
+  open: { favs: true, rank: false, ...store.get('open', {}) }, // which parts of the bar are expanded
+  rankReg: store.get('rankReg', null),
+  rankWin: store.get('rankWin', 'p24'),
+  rank: null,
+  rankReq: 0,
 };
 
 const ROLE = { top: '山頂', mid: '山腰', base: '山腳' };
@@ -91,6 +99,8 @@ async function show(r) {
   renderHead();
   renderControls();
   renderFavs();
+  // The ranking follows the resort's region unless a region was picked by hand.
+  if (state.open.rank && state.rank && rankRegion() !== state.rank.key) loadRank();
   await load();
 }
 
@@ -268,13 +278,87 @@ function renderNote() {
 
 function renderFavs() {
   const cur = state.resort?.id;
-  const link = (r) => `<a href="#r-${esc(r.id)}"${r.id === cur ? ' aria-current="true"' : ''}>${esc(displayName(r).main)}</a>`;
   const favs = state.favs.map(getResort).filter(Boolean);
-  const presets = PRESETS.map(findById).filter((r) => r && !state.favs.includes(r.id));
-  let html = '';
-  if (favs.length) html += `<span class="lbl">收藏</span>${favs.map(link).join('')}`;
-  html += `<span class="lbl">熱門</span>${presets.map(link).join('')}`;
-  $('favs').innerHTML = html;
+  $('fav-n').textContent = favs.length || '';
+  $('favs').innerHTML = favs.length
+    ? favs.map((r) => `<a href="#r-${esc(r.id)}"${r.id === cur ? ' aria-current="true"' : ''}>${esc(displayName(r).main)}</a>`).join('')
+    : '<span class="hint">還沒有收藏：在雪場名稱右邊按「收藏」</span>';
+  renderBar();
+}
+
+/** The favourites and ranking toggles: each shows or hides its own part. */
+function renderBar() {
+  $('tg-favs').setAttribute('aria-expanded', String(state.open.favs));
+  $('tg-rank').setAttribute('aria-expanded', String(state.open.rank));
+  $('favs').hidden = !state.open.favs;
+  $('rank').hidden = !state.open.rank;
+}
+
+function toggle(part) {
+  state.open[part] = !state.open[part];
+  store.set('open', state.open);
+  renderBar();
+  if (part === 'rank' && state.open.rank) loadRank();
+}
+
+// ---------------------------------------------------------------- snow ranking
+
+function rankRegion() {
+  if (REGIONS[state.rankReg]) return state.rankReg;
+  return regionOf(state.resort?.cc) || 'jp';
+}
+
+async function loadRank({ quiet = false } = {}) {
+  const key = rankRegion();
+  const my = ++state.rankReq;
+  renderRankControls();
+  if (!quiet || state.rank?.key !== key) {
+    state.rank = null;
+    $('rank-list').innerHTML = `<li class="msg">正在計算${esc(REGIONS[key].name)}各雪場的降雪…</li>`;
+    $('rank-note').textContent = '';
+  }
+  try {
+    const data = await fetchRanking(key, allResorts());
+    if (my !== state.rankReq) return;
+    state.rank = { key, ...data };
+    renderRank();
+  } catch (err) {
+    if (my !== state.rankReq || (quiet && state.rank)) return;
+    const msg = err.status === 429 ? '今天的免費查詢次數用完了，請稍後再試。' : `排行暫時無法取得：${err.message}`;
+    $('rank-list').innerHTML = `<li class="msg fail">${esc(msg)}</li>`;
+  }
+}
+
+function renderRankControls() {
+  const key = rankRegion();
+  $('rank-reg').innerHTML = Object.entries(REGIONS)
+    .map(([k, v]) => `<button type="button" data-reg="${k}" aria-pressed="${k === key}">${esc(v.name)}</button>`).join('');
+  $('rank-win').innerHTML = Object.entries(WINDOWS)
+    .map(([k, v]) => `<button type="button" data-win="${k}" aria-pressed="${k === state.rankWin}">${esc(v.label)}</button>`).join('');
+}
+
+function renderRank() {
+  const rk = state.rank;
+  if (!rk) return;
+  const reg = REGIONS[rk.key];
+  const win = WINDOWS[state.rankWin] ? state.rankWin : 'p24';
+  const top = ranked(rk.items, win, state.mode, 15)
+    .map((x) => ({ ...x, r: findById(x.id) })).filter((x) => x.r);
+  const max = Math.max(10, ...top.map((x) => x.v));
+  const where = (r) => (reg.ccs.length === 1 ? r.region.replace(/ Prefecture$/, '') : regionLabel(r)) || regionLabel(r);
+  const items = top.map((x, i) => `<li><a href="#r-${esc(x.id)}"${x.id === state.resort?.id ? ' aria-current="true"' : ''}>
+      <span class="rk">${i + 1}</span>
+      <span class="rn"><b>${esc(displayName(x.r).main)}</b><small>${esc(where(x.r))}・山頂 ${x.r.top} m</small></span>
+      <span class="rv"><b>${cm(x.v)}</b><small>cm</small></span>
+      <i class="rb" style="--w:${(x.v / max).toFixed(3)}"></i></a></li>`).join('');
+  const dry = !top.length || top[0].v < 1;
+  $('rank-list').innerHTML = dry
+    ? `<li class="msg">${esc(WINDOWS[win].label)}${esc(reg.name)}的雪場都沒有明顯降雪。</li>`
+    : items;
+  const at = new Date(rk.t).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+  const past = WINDOWS[win].to <= 0;
+  $('rank-note').textContent = `${reg.name}纜車數最多的 ${rk.items.length} 個雪場，山頂標高的新雪量，用 ${reg.modelName} 估算`
+    + `${past ? '（是模型估計，不是雪場實測）' : ''}。資料取得於 ${at}，每小時更新。`;
 }
 
 function renderFail(err) {
@@ -559,6 +643,36 @@ function bind() {
       renderForecast();
     }
     if (state.cmp) renderCompare();
+    renderRank();
+  });
+
+  $('tg-favs').addEventListener('click', () => toggle('favs'));
+  $('tg-rank').addEventListener('click', () => toggle('rank'));
+  $('rank-reg').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-reg]');
+    if (!b || b.dataset.reg === rankRegion()) return;
+    state.rankReg = b.dataset.reg;
+    store.set('rankReg', state.rankReg);
+    loadRank();
+  });
+  $('rank-win').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-win]');
+    if (!b) return;
+    state.rankWin = b.dataset.win;
+    store.set('rankWin', state.rankWin);
+    renderRankControls();
+    renderRank();
+  });
+  // Picking from the ranking keeps the list open and brings the forecast into view.
+  $('rank-list').addEventListener('click', (e) => {
+    const a = e.target.closest('a[href^="#r-"]');
+    if (!a) return;
+    e.preventDefault();
+    const r = getResort(a.getAttribute('href').slice(3));
+    if (!r) return;
+    if (r.id !== state.resort?.id) show(r);
+    renderRank();
+    document.querySelector('.hero').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   $('tabs').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-tab]');
@@ -643,6 +757,7 @@ function bind() {
 function refreshIfStale() {
   if (document.visibilityState !== 'visible' || !state.data || !state.resort) return;
   if (Date.now() - state.data.fetched.getTime() > REFRESH_MS) load({ quiet: true });
+  if (state.open.rank && rankingAge(rankRegion()) > 60 * 60 * 1000) loadRank({ quiet: true });
 }
 
 async function init() {
@@ -657,8 +772,10 @@ async function init() {
     return;
   }
   const fromHash = location.hash.startsWith('#r-') ? getResort(location.hash.slice(3)) : null;
-  const r = fromHash || getResort(store.get('last', '')) || findById(PRESETS[0]) || findByName('niseko');
+  const r = fromHash || getResort(store.get('last', '')) || findById(DEFAULT_ID) || findByName('niseko');
   if (r) show(r);
+  renderBar();
+  if (state.open.rank) loadRank();
 }
 
 init();
