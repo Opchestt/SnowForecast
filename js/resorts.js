@@ -1,24 +1,5 @@
 // Resort list (from OpenSkiMap) and search that understands 中文 / 日本語 / English.
 
-const JP_PREF = {
-  Hokkaido: '北海道', Aomori: '青森', Iwate: '岩手', Miyagi: '宮城', Akita: '秋田', Yamagata: '山形',
-  Fukushima: '福島', Ibaraki: '茨城', Tochigi: '栃木', Gunma: '群馬', Saitama: '埼玉', Chiba: '千葉',
-  Tokyo: '東京', Kanagawa: '神奈川', Niigata: '新潟', Toyama: '富山', Ishikawa: '石川', Fukui: '福井',
-  Yamanashi: '山梨', Nagano: '長野', Gifu: '岐阜', Shizuoka: '靜岡', Aichi: '愛知', Mie: '三重',
-  Shiga: '滋賀', Kyoto: '京都', Osaka: '大阪', Hyogo: '兵庫', Nara: '奈良', Wakayama: '和歌山',
-  Tottori: '鳥取', Shimane: '島根', Okayama: '岡山', Hiroshima: '廣島', Yamaguchi: '山口',
-  Tokushima: '德島', Kagawa: '香川', Ehime: '愛媛', Kochi: '高知', Fukuoka: '福岡', Saga: '佐賀',
-  Nagasaki: '長崎', Kumamoto: '熊本', Oita: '大分', Miyazaki: '宮崎', Kagoshima: '鹿兒島',
-};
-
-const COUNTRY = {
-  JP: '日本', KR: '韓國', CN: '中國', TW: '台灣', US: '美國', CA: '加拿大', CH: '瑞士', AT: '奧地利',
-  FR: '法國', IT: '義大利', DE: '德國', NO: '挪威', SE: '瑞典', FI: '芬蘭', NZ: '紐西蘭', AU: '澳洲',
-  CZ: '捷克', PL: '波蘭', SK: '斯洛伐克', ES: '西班牙', AD: '安道爾', SI: '斯洛維尼亞', CL: '智利',
-  AR: '阿根廷', GB: '英國', RU: '俄羅斯', GE: '喬治亞', TR: '土耳其', BG: '保加利亞', RO: '羅馬尼亞',
-  KZ: '哈薩克', KG: '吉爾吉斯', IR: '伊朗', LB: '黎巴嫩', IS: '冰島', IN: '印度', GR: '希臘',
-};
-
 // Chinese names people type → text found in the OpenSkiMap names.
 const ALIASES = [
   ['二世谷', 'niseko'], ['新雪谷', 'niseko'], ['留壽都', 'rusutsu'], ['留寿都', 'rusutsu'],
@@ -51,7 +32,8 @@ export function norm(s) {
   return out.replace(/[\s\-・·'’.,，、]+/g, '');
 }
 
-// 中文名稱 for well-known resorts, keyed by OpenSkiMap id (first 8 hex digits).
+// Chinese names of well-known resorts, keyed by OpenSkiMap id (first 8 hex digits).
+// Used only for search (so 二世谷 finds Niseko); names are shown in their original languages.
 const ZH = {
   '7467b4b9': '二世谷聯合', '3121a78b': '二世谷 Moiwa', '24ee5141': '留壽都', dc149ee3: '喜樂樂',
   e1974296: '富良野', '081b92dc': '星野 Tomamu', '330b1f0a': '札幌手稻', '66f718e6': '札幌國際',
@@ -70,21 +52,29 @@ const ZH = {
   '8ab5beec': '阿爾卑西亞', d57ce3df: '昆池岩',
 };
 
-/** Name to show: 中文 first when known, then the original names. */
+/** Name to show: the local name, then the other (usually English) names. */
 export function displayName(r) {
   const parts = r.name.split(/,\s*/);
-  const zh = ZH[r.id];
-  if (zh) return { main: zh, alt: parts.join(' · ') };
   return { main: parts[0], alt: parts.slice(1).join(' · ') };
 }
 
+let countryNames = null;
+try {
+  countryNames = new Intl.DisplayNames(['en'], { type: 'region' });
+} catch {
+  // very old browser: show the ISO code
+}
+
+/** "Hokkaido, Japan" — region and country in English. */
 export function regionLabel(r) {
-  if (r.cc === 'JP') {
-    const key = (r.region || '').replace(/ Prefecture$/, '');
-    return `${JP_PREF[key] || key}・日本`;
+  let c = r.cc;
+  try {
+    c = (r.cc && countryNames?.of(r.cc)) || r.cc;
+  } catch {
+    // unknown code
   }
-  const c = COUNTRY[r.cc] || r.cc;
-  return r.region ? `${r.region}・${c}` : c;
+  const region = (r.region || '').replace(/ Prefecture$/, '');
+  return [region, c].filter(Boolean).join(', ');
 }
 
 let list = null;
