@@ -176,14 +176,22 @@ export function buildRows({ surf, upper, model, upperModel, elev, role, mode = '
     const { snow, rain } = splitPrecip(p, t, rh, mode);
     let fl = null;
     let free = null;
+    const tb = baseTemps ? num(baseTemps[i]) : null;
     const j = upIdx.get(tm);
     if (upper && j != null) {
-      fl = freezingLevel(LEVELS.map((lvl) => ({ z: lv('geopotential_height', lvl, j), t: lv('temperature', lvl, j) })));
+      const levels = LEVELS.map((lvl) => ({ z: lv('geopotential_height', lvl, j), t: lv('temperature', lvl, j) }));
+      if (tb != null && num(baseElev) != null) {
+        // Levels below the base are extrapolated under the terrain: use the base's own
+        // temperature there instead, and only real air above it.
+        fl = tb <= 0
+          ? freezingLevelFromSurface(tb, baseElev)
+          : freezingLevel([{ z: baseElev, t: tb }, ...levels.filter((l) => l.z != null && l.z > baseElev)]);
+      } else fl = freezingLevel(levels);
       free = windAt(elev, [925, 850, 700].map((lvl) => ({
         z: lv('geopotential_height', lvl, j), ws: lv('wind_speed', lvl, j), wd: lv('wind_direction', lvl, j),
       })));
     }
-    if (fl == null && baseTemps) fl = freezingLevelFromSurface(num(baseTemps[i]), baseElev);
+    if (fl == null && tb != null) fl = freezingLevelFromSurface(tb, baseElev);
     let ws = num(WS[i]);
     let wd = num(WD[i]);
     if (free && role === 'top') ({ ws, wd } = free);

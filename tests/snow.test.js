@@ -119,6 +119,22 @@ test('rows, periods, daily totals and windows add up', () => {
   assert.equal(after[0].slot, 1);
 });
 
+test('freezing level ignores levels extrapolated below the base', () => {
+  const surf = fakeHourly(2, () => ({ temperature_2m: 4, relative_humidity_2m: 80, precipitation: 0 }));
+  const upper = fakeHourly(2, () => ({
+    // 1000 hPa sits under the valley floor and is cold there: must not give a 100 m freezing level
+    temperature_1000hPa: -1, geopotential_height_1000hPa: 100,
+    temperature_925hPa: 2, geopotential_height_925hPa: 1000,
+    temperature_850hPa: -4, geopotential_height_850hPa: 1600,
+    temperature_700hPa: -14, geopotential_height_700hPa: 3100,
+    temperature_600hPa: -22, geopotential_height_600hPa: 4300,
+  }));
+  const rows = buildRows({ surf, upper, elev: 750, role: 'base', baseElev: 750, baseTemps: surf.temperature_2m });
+  near(rows[0].fl, 1200, 1); // 2 °C at 1000 m, -4 °C at 1600 m → 0 °C at 1200 m
+  const cold = buildRows({ surf: { ...surf, temperature_2m: [-1.3, -1.3] }, upper, elev: 750, role: 'base', baseElev: 750, baseTemps: [-1.3, -1.3] });
+  near(cold.at(0).fl, 550, 1); // below the base: lapse rate from the base temperature
+});
+
 test('model comparison reads suffixed variables', () => {
   const h = fakeHourly(24, () => ({
     temperature_2m_jma_msm: -4, relative_humidity_2m_jma_msm: 90, precipitation_jma_msm: 1,
