@@ -8,6 +8,7 @@ import {
 import {
   loadResorts, findById, findByName, search, displayName, regionLabel, PRESETS,
 } from './resorts.js';
+import { stationsNear, stationSnow, stationLink } from './obs.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -45,6 +46,7 @@ const state = {
   cmp: null,
   data: null,
   req: 0,
+  obsReq: 0,
 };
 
 const ROLE = { top: '山頂', mid: '山腰', base: '山腳' };
@@ -102,6 +104,7 @@ async function load({ quiet = false } = {}) {
     renderPlan();
   });
   if (!quiet) showLoading(e);
+  loadObs({ quiet });
   // Settle now so a failure here is never an unhandled rejection while the main request runs.
   const cmpReq = fetchComparison(r, [e.top, e.base], comparisonModels(r.cc))
     .then((data) => ({ data }), (error) => ({ error }));
@@ -124,6 +127,58 @@ async function load({ quiet = false } = {}) {
   }
   state.cmp = data;
   renderCompare();
+}
+
+// ---------------------------------------------------------------- observed snow
+
+const inJapan = (r) => r.cc === 'JP' || (!r.cc && r.lat > 24 && r.lat < 46 && r.lon > 122 && r.lon < 146);
+
+async function loadObs({ quiet = false } = {}) {
+  const r = state.resort;
+  const sec = $('obs-sec');
+  if (!inJapan(r)) {
+    sec.hidden = true;
+    return;
+  }
+  sec.hidden = false;
+  const my = ++state.obsReq;
+  if (!quiet) $('obs').innerHTML = '<p class="loading">載入觀測資料中…</p>';
+  const { base } = elevs(r);
+  try {
+    const sts = await stationsNear(r, base, 2);
+    if (my !== state.obsReq) return;
+    if (!sts.length) {
+      $('obs').innerHTML = '<p class="loading">40 km 內沒有測量積雪的氣象站。</p>';
+      return;
+    }
+    const data = await Promise.all(sts.map((st) => stationSnow(st.code).then((d) => ({ st, d }), (err) => ({ st, err }))));
+    if (my !== state.obsReq) return;
+    $('obs').innerHTML = data.map((x) => obsCard(x, base)).join('');
+  } catch (err) {
+    if (my !== state.obsReq || quiet) return;
+    $('obs').innerHTML = `<p class="fail">觀測資料暫時無法取得：${esc(err.message)}</p>`;
+  }
+}
+
+function obsCard({ st, d, err }, base) {
+  const diff = st.alt - base;
+  const rel = Math.abs(diff) < 30 ? '和山腳差不多高' : `比山腳${diff > 0 ? '高' : '低'} ${Math.abs(diff)} m`;
+  const head = `<header><h3>${esc(st.name)} <small>${esc(st.en)}</small></h3><p>標高 ${st.alt} m・距離 ${st.km.toFixed(1)} km・${rel}</p></header>`;
+  if (err) return `<article class="ocard">${head}<p class="fail">讀取失敗：${esc(err.message)}</p></article>`;
+  const n = (v) => (v == null ? '—' : String(Math.round(v)));
+  const known = d.days.filter((x) => x.snow != null);
+  const week = known.length ? known.reduce((a, x) => a + x.snow, 0) : null;
+  const max = Math.max(10, ...known.map((x) => x.snow));
+  const bars = d.days.map((x) => `<div class="ob" title="${dayLabel(x.date)}：降雪 ${n(x.snow)} cm，當天結束時積雪 ${n(x.depth)} cm"><span>${x.snow ? n(x.snow) : ''}</span><i style="height:calc((100% - 44px) * ${((x.snow ?? 0) / max).toFixed(3)})"></i><em>${Number(x.date.slice(5, 7))}/${Number(x.date.slice(8, 10))}</em></div>`).join('');
+  return `<article class="ocard">${head}
+    <div class="onow">
+      <div><b>${n(d.depth)}</b><small>cm</small><span>目前積雪深</span></div>
+      <div><b>${n(d.s24)}</b><small>cm</small><span>過去 24 小時降雪</span></div>
+      <div><b>${n(week)}</b><small>cm</small><span>前 7 天降雪合計</span></div>
+    </div>
+    <div class="obars">${bars}</div>
+    <p class="osrc">${d.time ? `觀測時間 ${esc(d.time)}（日本時間）・` : ''}<a href="${stationLink(st.code)}" target="_blank" rel="noopener">在氣象廳網站查看</a></p>
+  </article>`;
 }
 
 function showLoading(e) {

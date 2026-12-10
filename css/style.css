@@ -243,3 +243,19 @@ table.cmp { border-collapse: collapse; font-size: 14px; min-width: 100%; }
 .day.far { opacity: .45; }
 .det .src { font-size: 12px; color: var(--muted); }
 @media (min-width: 641px) { .mini { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+/* ---- observed snow (AMeDAS) */
+.obs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+.ocard { border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+.ocard h3 { font-size: 18px; margin: 0; }
+.ocard h3 small { font-size: 13px; font-weight: 500; color: var(--muted); }
+.ocard header p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
+.onow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 14px 0 10px; }
+.onow b { font: 700 36px/1 var(--num); }
+.onow small { font: 600 15px var(--num); color: var(--muted); margin-left: 2px; }
+.onow span { display: block; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.obars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; height: 124px; }
+.ob { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; }
+.ob span { font: 600 14px var(--num); min-height: 18px; }
+.ob i { display: block; width: 70%; max-width: 26px; background: var(--s4); border-radius: 3px 3px 0 0; }
+.ob em { font-style: normal; font-size: 12px; color: var(--muted); margin: 4px 0 2px; white-space: nowrap; }
+.osrc { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
