@@ -56,6 +56,7 @@ const state = {
   rankWin: store.get('rankWin', 'p24'),
   rank: null,
   rankReq: 0,
+  rankRetry: 0,
 };
 
 const ROLE = { top: '山頂', mid: '山腰', base: '山腳' };
@@ -348,8 +349,21 @@ async function loadRank({ quiet = false } = {}) {
     renderRank();
   } catch (err) {
     if (my !== state.rankReq || (quiet && state.rank)) return;
+    // Open-Meteo also limits calls per minute (about 600). Switching regions quickly can hit it:
+    // wait a minute and try again. Chunks that already arrived are cached, so only the rest is asked again.
+    if (err.status === 429 && /minute/i.test(err.message)) {
+      const msg = '短時間內查詢太多次（Open-Meteo 每分鐘上限），一分鐘後自動重試…';
+      $('rank-list').innerHTML = `<li class="msg">${esc(msg)}</li>`;
+      $('map-status').textContent = msg;
+      $('map-status').hidden = false;
+      clearTimeout(state.rankRetry);
+      state.rankRetry = setTimeout(() => {
+        if (my === state.rankReq && state.open.rank) loadRank();
+      }, 65 * 1000);
+      return;
+    }
     const msg = err.status === 429
-      ? `${err.message}。免費查詢有每分鐘和每天的次數上限，請稍後再試。`
+      ? `${err.message}。免費查詢每天有次數上限，請稍後再試。`
       : `降雪資料暫時無法取得：${err.message}`;
     $('rank-list').innerHTML = `<li class="msg fail">${esc(msg)}</li>`;
     $('map-status').textContent = msg;
@@ -387,6 +401,7 @@ function renderRank() {
     ? `<li class="msg">${esc(WINDOWS[win].label)}${esc(reg.name)}的雪場都沒有明顯降雪。</li>`
     : items;
   $('rank-sub').textContent = `${WINDOWS[win].label}新雪最多`;
+  $('legend-win').textContent = `${WINDOWS[win].label}新雪`;
   const at = new Date(rk.t).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
   const past = WINDOWS[win].to <= 0;
   $('rank-note').textContent = `${reg.name}纜車數最多的 ${rk.items.length} 個雪場，山頂標高的新雪量，用 ${reg.modelName} 的預報計算`
@@ -400,9 +415,14 @@ function renderRank() {
   }
 }
 
+/** Key under the map: what each colour means in cm. */
 function renderLegend() {
-  $('map-legend').innerHTML = SNOW_SCALE.map(([t, c], i) => `<span><i style="background:${c}"></i>${t}${i === SNOW_SCALE.length - 1 ? '+' : ''}</span>`).join('')
-    + '<span class="u">cm</span>';
+  const bands = SNOW_SCALE.map(([t, c], i) => {
+    const next = SNOW_SCALE[i + 1]?.[0];
+    return `<li><i style="background:${c}"></i>${next ? `${t}–${next}` : `${t} 以上`}</li>`;
+  });
+  $('map-legend').innerHTML = `<p class="lt"><span id="legend-win">新雪</span>（cm）</p>
+    <ul><li><i class="dry"></i>不到 1</li>${bands.join('')}</ul>`;
 }
 
 /** Popup for a resort on the map: past and future snow, and a way to open its forecast. */
@@ -418,9 +438,10 @@ function popupHtml(id) {
   return `<div class="pp">
     <h3>${esc(main)}</h3>${alt ? `<p class="pp-alt">${esc(alt)}</p>` : ''}
     <p class="pp-meta">${esc(regionLabel(r))}・山頂 ${r.top} m</p>
+    <p class="pp-now"><span>${esc(WINDOWS[win].label)}</span><b>${cm(s[win])}</b><small>cm</small></p>
     <div class="pp-row"><em>過去</em>${wins.filter(([, v]) => v.to <= 0).map(cell).join('')}</div>
     <div class="pp-row"><em>未來</em>${wins.filter(([, v]) => v.to > 0).map(cell).join('')}</div>
-    <p class="pp-unit">山頂新雪 cm</p>
+    <p class="pp-unit">各期間的山頂新雪 cm</p>
     <button type="button" data-pick="${esc(id)}">看這個雪場的預報</button>
   </div>`;
 }

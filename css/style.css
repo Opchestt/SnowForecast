@@ -102,13 +102,16 @@ h3 { font-size: 16px; margin-bottom: 6px; }
 
 .rank-body { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
 .map-wrap { position: relative; }
-.snowmap, .snowmap.maplibregl-map { height: 540px; border-radius: 12px; overflow: hidden; background: var(--bg2); color: var(--ink); font: 14px/1.4 var(--sans); }
+.snowmap, .snowmap.maplibregl-map { height: 540px; border-radius: 12px 12px 0 0; overflow: hidden; background: var(--bg2); color: var(--ink); font: 14px/1.4 var(--sans); }
 .map-status { position: absolute; z-index: 800; top: 12px; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 14px;
   border-radius: 16px; background: rgba(10, 25, 60, .82); color: #fff; font-size: 13.5px; white-space: nowrap; max-width: 90%; overflow: hidden; text-overflow: ellipsis; }
-.map-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; font: 600 13px var(--num); color: rgba(255, 255, 255, .85); }
-.map-legend span { display: inline-flex; align-items: center; gap: 4px; }
-.map-legend i { width: 18px; height: 10px; border-radius: 2px; }
-.map-legend .u { font-family: var(--sans); font-weight: 400; opacity: .75; }
+.map-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 9px 12px 10px; background: var(--bg); color: var(--ink);
+  border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; }
+.map-legend .lt { margin: 0; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.map-legend ul { display: flex; flex-wrap: wrap; gap: 5px 13px; list-style: none; margin: 0; padding: 0; }
+.map-legend li { display: inline-flex; align-items: center; gap: 6px; font: 600 15px/1.2 var(--num); white-space: nowrap; }
+.map-legend i { flex: none; width: 13px; height: 13px; border-radius: 50%; box-shadow: 0 0 0 1.5px #fff, 0 0 0 2.5px rgba(0, 0, 0, .14); }
+.map-legend i.dry { width: 9px; height: 9px; margin: 0 2px; background: #fff; box-shadow: 0 0 0 1.5px #8494a6; }
 
 .snowmap .maplibregl-popup-content { background: var(--bg); color: var(--ink); border-radius: 10px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(5, 20, 50, .28); }
 .snowmap .maplibregl-popup-anchor-bottom .maplibregl-popup-tip, .snowmap .maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
@@ -122,7 +125,11 @@ h3 { font-size: 16px; margin-bottom: 6px; }
 .pp h3 { font-size: 16px; margin: 0 16px 2px 0; }
 .snowmap .pp p { margin: 0; }
 .pp .pp-alt, .pp .pp-meta, .pp .pp-unit { color: var(--muted); font-size: 12.5px; }
-.pp .pp-meta { margin-bottom: 8px; }
+.pp .pp-meta { margin-bottom: 6px; }
+.snowmap .pp .pp-now { display: flex; align-items: baseline; gap: 4px; margin: 0 0 6px; }
+.pp-now span { font-size: 13px; color: var(--muted); margin-right: 4px; }
+.pp-now b { font: 700 34px/1 var(--num); color: var(--cold); }
+.pp-now small { font-size: 13px; color: var(--muted); }
 .pp-row { display: grid; grid-template-columns: 30px repeat(3, 1fr); gap: 4px; align-items: stretch; margin-top: 4px; }
 .pp-row em { font-style: normal; font-size: 12px; color: var(--muted); align-self: center; }
 .pp-row div { text-align: center; background: var(--bg2); border-radius: 6px; padding: 3px 0 2px; }

@@ -1,5 +1,5 @@
-// Snow map: resorts as coloured dots, plus a smooth colour field around them
-// so each area shows how much snow fell (or will fall) nearby.
+// Snow map: resorts as coloured dots (figures only in the popup when tapped), plus a
+// smooth colour field around them so each area shows how much snow fell or will fall nearby.
 // MapLibre GL (vendored) and OpenFreeMap's free vector basemap are loaded only
 // when the map is first opened.
 
@@ -192,6 +192,12 @@ export class SnowMap {
     this.popup?.remove();
     this.popup = new this.gl.Popup({ maxWidth: '290px', focusAfterOpen: true })
       .setLngLat([p.lon, p.lat]).setHTML(this.popupHtml(p.id)).addTo(this.map);
+    // On a short (phone) map a dot near the top leaves no room for the popup above it:
+    // move the map down until it fits.
+    const need = this.popup.getElement().offsetHeight + 24;
+    const room = Math.min(need, this.map.getContainer().clientHeight - 40);
+    const y = this.map.project([p.lon, p.lat]).y;
+    if (y < room) this.map.panBy([0, y - room], { duration: 250 });
   }
 
   geojson() {
@@ -200,7 +206,7 @@ export class SnowMap {
       features: this.points.map((p) => ({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
-        properties: { id: p.id, name: p.name, v: p.v ?? -1, label: p.v != null && p.v >= 1 ? String(Math.round(p.v)) : '' },
+        properties: { id: p.id, v: p.v ?? -1 },
       })),
     };
   }
@@ -226,7 +232,7 @@ export class SnowMap {
     map.addLayer({
       id: 'snow-cur', type: 'circle', source: 'snow-pts', filter: ['==', ['get', 'id'], this.current ?? ''],
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 8, 7, 11, 10, 14],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 8.5, 6, 11, 9, 14],
         'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': '#ff5a4e', 'circle-stroke-width': 3,
       },
     });
@@ -234,29 +240,10 @@ export class SnowMap {
       id: 'snow-pts', type: 'circle', source: 'snow-pts',
       layout: { 'circle-sort-key': ['get', 'v'] },
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, radius(2, 3.5), 6, radius(3, 5.5), 9, radius(4.5, 8)],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, radius(2, 4), 6, radius(3, 6.5), 9, radius(4.5, 9)],
         'circle-color': ['case', DRY, '#ffffff', COLOR],
         'circle-stroke-color': ['case', DRY, '#8494a6', '#ffffff'],
         'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 3, 0.8, 7, 1.5],
-      },
-    });
-    const dark = this.dark?.matches;
-    map.addLayer({
-      id: 'snow-num', type: 'symbol', source: 'snow-pts', filter: ['!', DRY],
-      layout: {
-        'text-field': ['step', ['zoom'], ['get', 'label'], 8.5,
-          ['format', ['get', 'label'], {}, '\n', {}, ['get', 'name'], { 'font-scale': 0.78 }]],
-        'text-font': ['Noto Sans Bold'],
-        'text-size': ['interpolate', ['linear'], ['zoom'], 3, 11, 8, 14],
-        'text-variable-anchor': ['left', 'right', 'top', 'bottom'],
-        'text-radial-offset': 0.7,
-        'text-justify': 'auto',
-        'symbol-sort-key': ['-', 0, ['get', 'v']], // the snowiest resorts get their label first
-      },
-      paint: {
-        'text-color': dark ? '#ffffff' : '#0d1b33',
-        'text-halo-color': dark ? 'rgba(13,18,24,.9)' : 'rgba(255,255,255,.92)',
-        'text-halo-width': 1.6,
       },
     });
     this.ready = true;
