@@ -51,22 +51,32 @@
   </div>
 </header>
 
-<nav class="quick" aria-label="收藏與降雪排行">
+<nav class="quick" aria-label="收藏與降雪地圖">
   <div class="quick-row">
     <button type="button" class="tg" id="tg-favs" aria-expanded="true" aria-controls="favs"><svg aria-hidden="true"><use href="#i-star"/></svg>收藏<span id="fav-n" class="n"></span><svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
-    <button type="button" class="tg" id="tg-rank" aria-expanded="false" aria-controls="rank"><svg aria-hidden="true"><use href="#i-flake"/></svg>降雪排行<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
+    <button type="button" class="tg" id="tg-rank" aria-expanded="false" aria-controls="rank"><svg aria-hidden="true"><use href="#i-flake"/></svg>降雪地圖<svg class="chev" aria-hidden="true"><use href="#i-chev"/></svg></button>
     <div id="favs" class="favs"></div>
   </div>
   <section id="rank" class="rank" hidden aria-labelledby="rank-h">
     <div class="rank-in">
       <div class="rank-head">
-        <h2 id="rank-h">哪裡下最多雪</h2>
+        <h2 id="rank-h">降雪地圖</h2>
         <div class="segs">
           <div id="rank-reg" class="seg" role="group" aria-label="地區"></div>
           <div id="rank-win" class="seg" role="group" aria-label="期間"></div>
         </div>
       </div>
-      <ol id="rank-list" class="rank-list"></ol>
+      <div class="rank-body">
+        <div class="map-wrap">
+          <div id="map" class="snowmap" role="region" aria-label="降雪地圖：點雪場看數字"></div>
+          <p id="map-status" class="map-status" hidden></p>
+          <div id="map-legend" class="map-legend" aria-label="顏色代表的新雪量"></div>
+        </div>
+        <div class="rank-side">
+          <h3 id="rank-sub" class="rank-sub"></h3>
+          <ol id="rank-list" class="rank-list"></ol>
+        </div>
+      </div>
       <p id="rank-note" class="rank-note"></p>
     </div>
   </section>
@@ -168,7 +178,7 @@
 </main>
 
 <footer class="foot">
-  <p>天氣資料：<a href="https://open-meteo.com/" rel="noopener">Weather data by Open-Meteo.com</a>（CC BY 4.0；模型來源 JMA、ECMWF、NOAA、DWD、UK Met Office 等）。實測資料：日本 <a href="https://www.jma.go.jp/bosai/amedas/" rel="noopener">出典：気象庁ホームページ（AMeDAS）</a>、美國 <a href="https://www.nrcs.usda.gov/resources/data-and-reports/snow-and-water-interactive-map" rel="noopener">USDA NRCS SNOTEL</a>、加拿大 <a href="https://climate.weather.gc.ca/" rel="noopener">Environment and Climate Change Canada</a>（Open Government Licence – Canada）。雪場位置與標高：<a href="https://openskimap.org/" rel="noopener">OpenSkiMap</a>，© <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>（ODbL）。</p>
+  <p>天氣資料：<a href="https://open-meteo.com/" rel="noopener">Weather data by Open-Meteo.com</a>（CC BY 4.0；模型來源 JMA、ECMWF、NOAA、DWD、UK Met Office 等）。實測資料：日本 <a href="https://www.jma.go.jp/bosai/amedas/" rel="noopener">出典：気象庁ホームページ（AMeDAS）</a>、美國 <a href="https://www.nrcs.usda.gov/resources/data-and-reports/snow-and-water-interactive-map" rel="noopener">USDA NRCS SNOTEL</a>、加拿大 <a href="https://climate.weather.gc.ca/" rel="noopener">Environment and Climate Change Canada</a>（Open Government Licence – Canada）。雪場位置與標高：<a href="https://openskimap.org/" rel="noopener">OpenSkiMap</a>，© <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>（ODbL）。地圖：<a href="https://maplibre.org/" rel="noopener">MapLibre</a>，底圖 <a href="https://openfreemap.org/" rel="noopener">OpenFreeMap</a> © <a href="https://openmaptiles.org/" rel="noopener">OpenMapTiles</a>，地形陰影 <a href="https://www.naturalearthdata.com/" rel="noopener">Natural Earth</a>。</p>
   <p>本站為個人非商業用途，預報僅供參考。</p>
 </footer>
 

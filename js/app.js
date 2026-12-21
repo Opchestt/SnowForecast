@@ -12,6 +12,7 @@ import { observe, providerFor, SOURCES } from './obs.js';
 import {
   REGIONS, WINDOWS, regionOf, fetchRanking, ranked, rankingAge,
 } from './rank.js';
+import { SNOW_SCALE, loadMapLibre, SnowMap } from './map.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -298,10 +299,29 @@ function toggle(part) {
   state.open[part] = !state.open[part];
   store.set('open', state.open);
   renderBar();
-  if (part === 'rank' && state.open.rank) loadRank();
+  if (part === 'rank' && state.open.rank) {
+    snowMap?.resize(); // the map was hidden: let it measure itself again
+    loadRank();
+  }
 }
 
-// ---------------------------------------------------------------- snow ranking
+// ---------------------------------------------------------------- snow map and ranking
+
+let snowMap = null;
+let mapReady = null;
+
+/** Create the map the first time the panel opens. */
+function ensureMap() {
+  mapReady ??= loadMapLibre().then((gl) => {
+    snowMap = new SnowMap(gl, $('map'), { popup: popupHtml, onPick: pickResort });
+    renderRank();
+    return snowMap;
+  }).catch((err) => {
+    mapReady = null;
+    $('map').innerHTML = `<p class="msg fail">${esc(err.message)}（排行清單仍可使用）</p>`;
+  });
+  return mapReady;
+}
 
 function rankRegion() {
   if (REGIONS[state.rankReg]) return state.rankReg;
@@ -311,21 +331,28 @@ function rankRegion() {
 async function loadRank({ quiet = false } = {}) {
   const key = rankRegion();
   const my = ++state.rankReq;
-  renderRankControls();
+  ensureMap();
   if (!quiet || state.rank?.key !== key) {
     state.rank = null;
     $('rank-list').innerHTML = `<li class="msg">正在計算${esc(REGIONS[key].name)}各雪場的降雪…</li>`;
     $('rank-note').textContent = '';
+    $('map-status').textContent = '載入中…';
+    $('map-status').hidden = false;
   }
+  renderRankControls();
   try {
     const data = await fetchRanking(key, allResorts());
     if (my !== state.rankReq) return;
     state.rank = { key, ...data };
+    $('map-status').hidden = true;
     renderRank();
   } catch (err) {
     if (my !== state.rankReq || (quiet && state.rank)) return;
-    const msg = err.status === 429 ? '今天的免費查詢次數用完了，請稍後再試。' : `排行暫時無法取得：${err.message}`;
+    const msg = err.status === 429
+      ? `${err.message}。免費查詢有每分鐘和每天的次數上限，請稍後再試。`
+      : `降雪資料暫時無法取得：${err.message}`;
     $('rank-list').innerHTML = `<li class="msg fail">${esc(msg)}</li>`;
+    $('map-status').textContent = msg;
   }
 }
 
@@ -333,32 +360,78 @@ function renderRankControls() {
   const key = rankRegion();
   $('rank-reg').innerHTML = Object.entries(REGIONS)
     .map(([k, v]) => `<button type="button" data-reg="${k}" aria-pressed="${k === key}">${esc(v.name)}</button>`).join('');
-  $('rank-win').innerHTML = Object.entries(WINDOWS)
-    .map(([k, v]) => `<button type="button" data-win="${k}" aria-pressed="${k === state.rankWin}">${esc(v.label)}</button>`).join('');
+  const btn = ([k, v]) => `<button type="button" data-win="${k}" aria-pressed="${k === rankWin()}" aria-label="${esc(v.label)}">${esc(v.short)}</button>`;
+  const wins = Object.entries(WINDOWS);
+  $('rank-win').innerHTML = `<span class="seg-l">過去</span>${wins.filter(([, v]) => v.to <= 0).map(btn).join('')}`
+    + `<span class="seg-l">未來</span>${wins.filter(([, v]) => v.to > 0).map(btn).join('')}`;
 }
+
+const rankWin = () => (WINDOWS[state.rankWin] ? state.rankWin : 'p24');
+const whereIn = (r, reg) => (reg.ccs.length === 1 ? (r.region || '').replace(/ Prefecture$/, '') : regionLabel(r)) || regionLabel(r);
 
 function renderRank() {
   const rk = state.rank;
   if (!rk) return;
   const reg = REGIONS[rk.key];
-  const win = WINDOWS[state.rankWin] ? state.rankWin : 'p24';
-  const top = ranked(rk.items, win, state.mode, 15)
+  const win = rankWin();
+  const top = ranked(rk.items, win, state.mode, 10)
     .map((x) => ({ ...x, r: findById(x.id) })).filter((x) => x.r);
   const max = Math.max(10, ...top.map((x) => x.v));
-  const where = (r) => (reg.ccs.length === 1 ? r.region.replace(/ Prefecture$/, '') : regionLabel(r)) || regionLabel(r);
   const items = top.map((x, i) => `<li><a href="#r-${esc(x.id)}"${x.id === state.resort?.id ? ' aria-current="true"' : ''}>
       <span class="rk">${i + 1}</span>
-      <span class="rn"><b>${esc(displayName(x.r).main)}</b><small>${esc(where(x.r))}・山頂 ${x.r.top} m</small></span>
+      <span class="rn"><b>${esc(displayName(x.r).main)}</b><small>${esc(whereIn(x.r, reg))}・山頂 ${x.r.top} m</small></span>
       <span class="rv"><b>${cm(x.v)}</b><small>cm</small></span>
       <i class="rb" style="--w:${(x.v / max).toFixed(3)}"></i></a></li>`).join('');
   const dry = !top.length || top[0].v < 1;
   $('rank-list').innerHTML = dry
     ? `<li class="msg">${esc(WINDOWS[win].label)}${esc(reg.name)}的雪場都沒有明顯降雪。</li>`
     : items;
+  $('rank-sub').textContent = `${WINDOWS[win].label}新雪最多`;
   const at = new Date(rk.t).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
   const past = WINDOWS[win].to <= 0;
-  $('rank-note').textContent = `${reg.name}纜車數最多的 ${rk.items.length} 個雪場，山頂標高的新雪量，用 ${reg.modelName} 估算`
-    + `${past ? '（是模型估計，不是雪場實測）' : ''}。資料取得於 ${at}，每小時更新。`;
+  $('rank-note').textContent = `${reg.name}纜車數最多的 ${rk.items.length} 個雪場，山頂標高的新雪量，用 ${reg.modelName} 的預報計算`
+    + `${past ? '（過去的量也是模型算的，不是實測）' : ''}。地圖上的顏色由附近雪場的數值平滑推估，離雪場越遠越淡。資料取得於 ${at}，每小時更新。`;
+  if (snowMap) {
+    const points = rk.items.map((it) => {
+      const r = findById(it.id);
+      return r && { id: r.id, lat: r.lat, lon: r.lon, v: it.sums[state.mode]?.[win] ?? null, name: displayName(r).main };
+    }).filter(Boolean);
+    snowMap.setData(points, { key: rk.key, bounds: reg.view }, state.resort?.id);
+  }
+}
+
+function renderLegend() {
+  $('map-legend').innerHTML = SNOW_SCALE.map(([t, c], i) => `<span><i style="background:${c}"></i>${t}${i === SNOW_SCALE.length - 1 ? '+' : ''}</span>`).join('')
+    + '<span class="u">cm</span>';
+}
+
+/** Popup for a resort on the map: past and future snow, and a way to open its forecast. */
+function popupHtml(id) {
+  const r = findById(id);
+  const it = state.rank?.items.find((x) => x.id === id);
+  if (!r || !it) return '';
+  const s = it.sums[state.mode] || {};
+  const win = rankWin();
+  const cell = ([k, v]) => `<div${k === win ? ' class="on"' : ''}><b>${cm(s[k])}</b><span>${esc(v.short)}</span></div>`;
+  const wins = Object.entries(WINDOWS);
+  const { main, alt } = displayName(r);
+  return `<div class="pp">
+    <h3>${esc(main)}</h3>${alt ? `<p class="pp-alt">${esc(alt)}</p>` : ''}
+    <p class="pp-meta">${esc(regionLabel(r))}・山頂 ${r.top} m</p>
+    <div class="pp-row"><em>過去</em>${wins.filter(([, v]) => v.to <= 0).map(cell).join('')}</div>
+    <div class="pp-row"><em>未來</em>${wins.filter(([, v]) => v.to > 0).map(cell).join('')}</div>
+    <p class="pp-unit">山頂新雪 cm</p>
+    <button type="button" data-pick="${esc(id)}">看這個雪場的預報</button>
+  </div>`;
+}
+
+/** Open a resort from the map or the ranking: the panel stays open, the forecast comes into view. */
+function pickResort(id) {
+  const r = getResort(id);
+  if (!r) return;
+  if (r.id !== state.resort?.id) show(r);
+  renderRank();
+  document.querySelector('.hero').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function renderFail(err) {
@@ -663,16 +736,11 @@ function bind() {
     renderRankControls();
     renderRank();
   });
-  // Picking from the ranking keeps the list open and brings the forecast into view.
   $('rank-list').addEventListener('click', (e) => {
     const a = e.target.closest('a[href^="#r-"]');
     if (!a) return;
     e.preventDefault();
-    const r = getResort(a.getAttribute('href').slice(3));
-    if (!r) return;
-    if (r.id !== state.resort?.id) show(r);
-    renderRank();
-    document.querySelector('.hero').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    pickResort(a.getAttribute('href').slice(3));
   });
   $('tabs').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-tab]');
@@ -762,6 +830,7 @@ function refreshIfStale() {
 
 async function init() {
   bind();
+  renderLegend();
   document.addEventListener('visibilitychange', refreshIfStale);
   setInterval(refreshIfStale, 5 * 60 * 1000);
   try {

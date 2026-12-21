@@ -8,13 +8,13 @@ import { slr } from '../js/snow.js';
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg ?? ''} ${a} ≉ ${b}`);
 const NOW = 1_800_000_000 - (1_800_000_000 % 3600); // an exact hour, Unix seconds
 
-/** Hourly data from now-168 h to now+72 h, like Open-Meteo with past_hours=168&forecast_hours=73. */
+/** Hourly data from now-167 h to now+168 h, like Open-Meteo with past_hours=167&forecast_hours=169. */
 function hours(fn) {
   const time = [];
   const T = [];
   const RH = [];
   const P = [];
-  for (let h = -168; h <= 72; h++) {
+  for (let h = -167; h <= 168; h++) {
     const v = fn(h);
     time.push(NOW + h * 3600);
     T.push(v.t);
@@ -43,9 +43,9 @@ test('candidates: biggest resorts of the region by lifts, then vertical', () => 
   ];
   assert.deepEqual(candidates(list, 'jp').map((r) => r.id), ['b', 'c', 'a']);
   assert.deepEqual(candidates(list, 'na').map((r) => r.id), ['d']);
-  const many = Array.from({ length: 150 }, (_, i) => ({ id: `r${i}`, cc: 'JP', lifts: i, base: 0, top: 100 }));
+  const many = Array.from({ length: 400 }, (_, i) => ({ id: `r${i}`, cc: 'JP', lifts: i, base: 0, top: 100 }));
   assert.equal(candidates(many, 'jp').length, REGIONS.jp.n);
-  assert.equal(candidates(many, 'jp')[0].id, 'r149');
+  assert.equal(candidates(many, 'jp')[0].id, 'r399');
 });
 
 test('snow sums: past and future windows, every snow-to-liquid mode', () => {
@@ -55,7 +55,9 @@ test('snow sums: past and future windows, every snow-to-liquid mode', () => {
   near(s.auto.p24, 24 * perHour, 0.1);
   near(s.auto.p72, 72 * perHour, 0.1);
   near(s.auto.p168, 168 * perHour, 0.1);
+  assert.equal(s.auto.f24, 0);
   assert.equal(s.auto.f72, 0);
+  assert.equal(s.auto.f168, 0);
   near(s.r10.p24, 24, 0.01);
   near(s.r7.p24, 24 * 0.7, 0.01);
 });
@@ -65,9 +67,10 @@ test('snow sums: a window missing more than 3 hours is unknown', () => {
   assert.equal(s.auto.p24, null);
   assert.equal(s.auto.p168, null);
   assert.ok(s.auto.f72 > 0);
-  // the forecast running out early (e.g. a model that ends after 2 days)
-  const short = snowSums(hours((h) => ({ p: h > 48 ? null : 1, t: -5 })), NOW);
-  assert.equal(short.auto.f72, null);
+  // the forecast running out early (e.g. a model that ends after 4 days)
+  const short = snowSums(hours((h) => ({ p: h > 96 ? null : 1, t: -5 })), NOW);
+  assert.equal(short.auto.f168, null);
+  assert.ok(short.auto.f72 > 0);
   assert.ok(short.auto.p24 > 0);
 });
 
@@ -83,33 +86,38 @@ test('ranked: highest first, unknowns dropped, limited', () => {
   assert.deepEqual(ranked(items, 'p24', 'r10'), []);
 });
 
-test('fetchRanking: one request for all summits, then served from cache', async () => {
-  const list = [
-    { id: 'x1', cc: 'JP', lifts: 10, lat: 42.86, lon: 140.69, base: 300, top: 1200 },
-    { id: 'x2', cc: 'JP', lifts: 8, lat: 36.70, lon: 137.83, base: 760, top: 1830 },
-  ];
+test('fetchRanking: summits in chunks of 100 locations, then served from cache', async () => {
+  const list = Array.from({ length: 230 }, (_, i) => ({
+    id: `x${i}`, cc: 'JP', lifts: 300 - i, lat: 36 + i / 100, lon: 138, base: 500, top: 1000 + i,
+  }));
   const urls = [];
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     urls.push(String(url));
-    const one = (t) => ({ hourly: hours((h) => ({ p: 1, t })) });
-    return { ok: true, status: 200, json: async () => [one(-10), one(5)] };
+    const n = new URL(String(url)).searchParams.get('latitude').split(',').length;
+    // first location of every chunk is warm (rain), the rest cold (snow)
+    const locs = Array.from({ length: n }, (_, k) => ({ hourly: hours(() => ({ p: 1, t: k === 0 ? 5 : -10 })) }));
+    return { ok: true, status: 200, json: async () => locs };
   };
   try {
     const nowMs = NOW * 1000 + 15 * 60 * 1000;
     const d = await fetchRanking('jp', list, { nowMs });
-    assert.equal(urls.length, 1);
+    assert.equal(urls.length, 3);
     const q = new URL(urls[0]).searchParams;
-    assert.equal(q.get('latitude'), '42.86,36.7');
-    assert.equal(q.get('elevation'), '1200,1830');
+    assert.equal(q.get('latitude').split(',').length, 100);
+    assert.equal(q.get('elevation').split(',')[1], '1001');
     assert.equal(q.get('models'), 'jma_seamless');
-    assert.equal(q.get('past_hours'), '168');
-    assert.equal(q.get('forecast_hours'), '73');
-    assert.deepEqual(d.items.map((x) => x.id), ['x1', 'x2']);
-    assert.ok(d.items[0].sums.auto.p24 > 20);
-    assert.equal(d.items[1].sums.auto.p24, 0); // +5 °C: rain
+    assert.equal(q.get('past_hours'), '167');
+    assert.equal(q.get('forecast_hours'), '169');
+    assert.equal(new URL(urls[2]).searchParams.get('latitude').split(',').length, 30);
+    assert.equal(d.items.length, 230);
+    assert.deepEqual(d.items.slice(0, 2).map((x) => x.id), ['x0', 'x1']);
+    assert.equal(d.items[0].sums.auto.p24, 0); // +5 °C: rain
+    assert.ok(d.items[1].sums.auto.p24 > 20);
+    assert.equal(d.items[100].sums.auto.f168, 0); // first of the second chunk
+    assert.ok(d.items[101].sums.auto.f168 > 100);
     await fetchRanking('jp', list, { nowMs: nowMs + 30 * 60 * 1000 });
-    assert.equal(urls.length, 1, 'second call within the hour uses the cache');
+    assert.equal(urls.length, 3, 'second call within the hour uses the cache');
   } finally {
     globalThis.fetch = realFetch;
   }

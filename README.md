@@ -7,7 +7,7 @@
 - **預報約 15 天**，並顯示未來 24 小時／72 小時／7 天／14 天累積新雪。第 8 天以後以淡色顯示，只適合看趨勢。
 - **自動更新**：每次打開都抓最新資料；頁面開著時每 30 分鐘自動重新整理，並顯示各模型最新一輪是幾點起報。
 - **實測降雪（日本、美國、加拿大）**：自動找雪場附近 40 km 內的觀測站，顯示目前積雪深、最近的降雪和前 7 天每日降雪；美國和加拿大另有本季累計。
-- **降雪排行**：按「降雪排行」看日本、北美、歐洲、韓國・中國各地哪個雪場下最多雪，可切換過去 24 小時／3 天／7 天或未來 3 天，點一下就打開那個雪場的預報。
+- **降雪地圖**：按「降雪地圖」打開地圖，用顏色顯示日本、北美、歐洲、韓國・中國各地雪場附近下了（或將下）多少雪，可切換過去 7 天／3 天／24 小時和未來 24 小時／3 天／7 天。旁邊列出新雪最多的 10 個雪場；點地圖上的雪場可以看它過去和未來的累積雪量，再一鍵打開它的預報。
 - **模型比較**：同一個雪場並列 JMA MSM、JMA GSM、ECMWF、GFS、ICON、UKMO 未來 10 天的每日降雪。
 - **全球約 4,300 個雪場**（日本約 490 個），可用中文、日文或英文搜尋（例如「二世谷」「野澤溫泉」「hakuba」）。
 - 可**收藏**雪場（收藏列可以用「收藏」按鈕收合或展開）、**自訂標高**（例如只看某條纜車的上下站），或用**座標自訂地點**。
@@ -66,11 +66,13 @@ Open-Meteo 提供的 `snowfall` 在不同標高都是同一個數字（只有氣
 - 其他國家目前沒有實測資料（區塊會自動隱藏）。
 - SNOTEL 站點清單存在 `data/snotel.json`，要更新時執行 `python3 scripts/build_snotel.py`。
 
-## 降雪排行怎麼算
+## 降雪地圖怎麼算
 
-- 每個地區取纜車數最多的雪場（日本、北美、歐洲各 100 個，韓國・中國 60 個），用一次 Open-Meteo 請求拿到它們山頂標高過去 7 天和未來 3 天的逐時氣溫、濕度和降水，再用和主預報一樣的方法算出新雪量。
-- 日本用氣象廳 MSM／GSM，其他地區用 Open-Meteo 自動選的模型。**過去的雪量也是模型估計**，不是雪場實測；想看實測請看各雪場頁面的「實測降雪」。
-- 結果會在瀏覽器存一小時。打開排行時才會去抓，所以不打開就不花查詢額度。每個雪場算一次 API 呼叫，看一個地區大約用掉 100 次（每天上限約 10,000 次）。
+- 每個地區取纜車數最多的雪場（日本、北美、歐洲各 250 個，韓國・中國 100 個），向 Open-Meteo 要它們**山頂標高**過去 7 天和未來 7 天的逐時氣溫、濕度和降水，再用和主預報一樣的方法算出新雪量。日本用氣象廳 MSM／GSM，其他地區用 Open-Meteo 自動選的模型。
+- **過去的雪量也是用模型算的**，不是雪場實測（想看實測請看各雪場頁面的「實測降雪」）。
+- 地圖上每個點是一個雪場，顏色和數字是它的新雪量；點和點之間的色塊是用附近雪場的數值平滑推估的（高斯加權平均），離雪場越遠越淡，沒有雪場的地方就不上色。
+- 結果在瀏覽器存一小時，打開地圖時才會去抓，所以不打開就不花查詢額度。每個雪場算一次 API 呼叫，看一個地區大約用掉 250 次（每天上限約 10,000 次、每分鐘約 600 次，所以短時間內連續切換很多地區可能要等一分鐘）。
+- 地圖用 [MapLibre GL JS](https://maplibre.org/)（BSD 授權，放在 `vendor/maplibre/`）和 [OpenFreeMap](https://openfreemap.org/) 的免費底圖（不需要金鑰，也沒有用量限制），地形陰影來自 Natural Earth。
 
 ## 能預報多少天
 
@@ -88,6 +90,7 @@ Open-Meteo 提供的 `snowfall` 在不同標高都是同一個數字（只有氣
 
 - 天氣資料：[Weather data by Open-Meteo.com](https://open-meteo.com/)（CC BY 4.0），模型來源包括 JMA、ECMWF、NOAA、DWD、UK Met Office 等。Open-Meteo 的免費 API **僅限非商業用途**，每個 IP 每天約 10,000 次呼叫。
 - 雪場位置與標高：[OpenSkiMap](https://openskimap.org/)，© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)（ODbL）。標高取自最低與最高的纜車站；不準的話可以在頁面上「調整標高」。
+- 地圖底圖：[OpenFreeMap](https://openfreemap.org/) © [OpenMapTiles](https://openmaptiles.org/)，資料 © OpenStreetMap contributors；地形陰影 [Natural Earth](https://www.naturalearthdata.com/)（公有領域）；地圖程式 [MapLibre GL JS](https://maplibre.org/)（BSD-3-Clause）。
 
 ## 開發
 
@@ -99,7 +102,9 @@ js/api.js             Open-Meteo 請求與模型清單
 js/snow.js            雨雪判別、雪水比、凍結高度、時段彙整（純函式）
 js/resorts.js         雪場清單與搜尋
 js/obs.js             實測降雪（AMeDAS、SNOTEL、ECCC）
-js/rank.js            降雪排行
+js/rank.js            降雪地圖與排行的資料（各雪場過去／未來新雪量）
+js/map.js             降雪地圖（MapLibre）與顏色色塊
+vendor/maplibre/      MapLibre GL JS 5（原樣複製，含授權）
 data/resorts.json     雪場資料（由腳本產生）
 data/snotel.json      SNOTEL 站點（由腳本產生）
 scripts/build_resorts.py  從 OpenSkiMap 重新產生 data/resorts.json
