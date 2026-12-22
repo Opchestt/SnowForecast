@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>粉雪預報 PowderCast</title>
-<meta name="description" content="免費雪場降雪預報：分山頂、山腳顯示新雪量、氣溫、風與凍結高度，日本雪場可用氣象廳 MSM 5 km 模型，並可比較多個天氣模型。">
+<meta name="description" content="免費雪場降雪預報：分山頂、山腳顯示新雪量、氣溫、風與凍結高度，以多個天氣模型的平均計算（日本含氣象廳 MSM），並標出每天預報的可靠度。">
 <meta name="theme-color" content="#1749b8">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -109,7 +109,7 @@
 
   <section class="controls band" aria-label="預報來源與設定">
     <div class="plan">
-      <span class="plan-lbl">預報模型（自動選擇）</span>
+      <span class="plan-lbl">主要預報</span>
       <div id="plan" class="plan-steps"></div>
       <p id="model-note" class="note"></p>
     </div>
@@ -124,7 +124,7 @@
       <p class="legend"><span><i class="k k-top"></i> 山頂</span><span><i class="k k-base"></i> 山腳</span><span><span class="drop">雨</span> 山腳降雨 mm</span></p>
     </div>
     <div id="daily" class="daily"></div>
-    <p class="note"><b>可靠度</b>看的是其他天氣模型有沒有給出差不多的雪量：<b>高</b>是大多數都同意，<b>中</b>是大約一半，<b>低</b>是多半不同意。淡色的日子（第 8 天以後）一律標「低」，只適合看趨勢，例如「下週中可能有一波冷氣團」。</p>
+    <p class="note">圖上的雪量是多個天氣模型的平均。<b>可靠度</b>看的是各模型和這個平均接不接近：<b>高</b>是大多數都接近，<b>中</b>是至少一半，<b>低</b>是不到一半。淡色的日子（第 8 天以後）一律標「低」，只適合看趨勢，例如「下週中可能有一波冷氣團」。</p>
   </section>
 
   <section class="band" id="obs-sec" hidden>
@@ -151,7 +151,7 @@
       <p class="legend">每格：<b>山頂</b> / 山腳 新雪 cm</p>
     </div>
     <div id="compare" class="scroll"></div>
-    <p class="note">同一套計算方式，只換天氣模型。上面每日新雪量的可靠度，就是看這裡的各模型和主要預報接不接近。</p>
+    <p class="note">同一套計算方式，只換天氣模型。最下面的平均就是本站的主要預報；各模型和平均越接近，可靠度越高。</p>
   </section>
 
   <section class="band about">
@@ -167,7 +167,7 @@
       </div>
       <div>
         <h3>用哪個模型</h3>
-        <p>日本雪場前約 3 天用氣象廳 MSM（5 km、每 3 小時更新），它對日本海側的海效應降雪和山區地形掌握最好；之後接 ECMWF IFS（9 km），是公認最準的全球模型，可預報到約 15 天。其他地區由 Open-Meteo 依地區自動挑選。逐時段表的「模型」列會標出每個時段用的是哪一個。</p>
+        <p>主要預報是多個天氣模型的平均：日本用氣象廳 MSM、GSM，加上 ECMWF、GFS、ICON、UKMO 共 6 個；其他地區 5 個。各模型先各自算出雪量再平均。用去年冬天日本、美國、加拿大和奧地利的測站實測比對，平均整體上比只用一個模型準。各模型的預報長度不同，越後面能平均的越少，逐時段表的「模型數」會標出來。風、雲量和凍結高度仍用單一模型。</p>
       </div>
       <div>
         <h3>限制</h3>

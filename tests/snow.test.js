@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   wetBulb, snowFraction, slr, splitPrecip, freezingLevel, freezingLevelFromSurface, windAt,
-  periodOf, addHours, addDays, localNow, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, stitch,
+  periodOf, addHours, addDays, localNow, blend, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, stitch,
   sameStory, reliability,
 } from '../js/snow.js';
 import { norm, search, loadResorts } from '../js/resorts.js';
@@ -101,7 +101,7 @@ test('rows, periods, daily totals and windows add up', () => {
     temperature_2m: -12, relative_humidity_2m: 90, precipitation: i < 48 ? 1 : null,
     cloud_cover: 100, wind_speed_10m: 3, wind_direction_10m: 315, wind_gusts_10m: 6,
   }));
-  const rows = buildRows({ surf, upper: null, elev: 1200, role: 'top', baseElev: 300, baseTemps: surf.temperature_2m });
+  const rows = buildRows({ snow: blend(surf, [null]), air: surf, upper: null, elev: 1200, role: 'top', baseElev: 300, baseTemps: surf.temperature_2m });
   assert.equal(rows.length, 72);
   near(rows[0].snow, 1.8, 1e-9);
   assert.equal(rows[0].fl, 0); // -12 °C at the base: freezing everywhere
@@ -130,9 +130,9 @@ test('freezing level ignores levels extrapolated below the base', () => {
     temperature_700hPa: -14, geopotential_height_700hPa: 3100,
     temperature_600hPa: -22, geopotential_height_600hPa: 4300,
   }));
-  const rows = buildRows({ surf, upper, elev: 750, role: 'base', baseElev: 750, baseTemps: surf.temperature_2m });
+  const rows = buildRows({ snow: blend(surf, [null]), air: surf, upper, elev: 750, role: 'base', baseElev: 750, baseTemps: surf.temperature_2m });
   near(rows[0].fl, 1200, 1); // 2 °C at 1000 m, -4 °C at 1600 m → 0 °C at 1200 m
-  const cold = buildRows({ surf: { ...surf, temperature_2m: [-1.3, -1.3] }, upper, elev: 750, role: 'base', baseElev: 750, baseTemps: [-1.3, -1.3] });
+  const cold = buildRows({ snow: blend({ ...surf, temperature_2m: [-1.3, -1.3] }, [null]), air: surf, upper, elev: 750, role: 'base', baseElev: 750, baseTemps: [-1.3, -1.3] });
   near(cold.at(0).fl, 550, 1); // below the base: lapse rate from the base temperature
 });
 
@@ -142,15 +142,34 @@ test('stitching uses MSM while it lasts, then ECMWF', () => {
     precipitation_ecmwf_ifs: 2, temperature_2m_ecmwf_ifs: -8,
   }));
   const out = stitch(h, ['jma_msm', 'ecmwf_ifs'], ['precipitation', 'temperature_2m'], 'precipitation');
-  assert.deepEqual(out.source, ['jma_msm', 'jma_msm', 'jma_msm', 'ecmwf_ifs', 'ecmwf_ifs', 'ecmwf_ifs']);
   assert.deepEqual(out.precipitation, [1, 1, 1, 2, 2, 2]);
   assert.deepEqual(out.temperature_2m, [-5, -5, -5, -8, -8, -8]);
-  const rows = buildRows({ surf: out, upper: null, elev: 1000, role: 'top' });
-  const ps = aggregatePeriods(rows);
-  assert.equal(ps[0].src, 'jma_msm');
   // one model, unsuffixed keys (what Open-Meteo returns for a single model)
   const single = stitch({ time: ['a'], precipitation: [0.5] }, ['best_match'], ['precipitation'], 'precipitation');
-  assert.deepEqual(single, { time: ['a'], source: ['best_match'], precipitation: [0.5] });
+  assert.deepEqual(single, { time: ['a'], precipitation: [0.5] });
+});
+
+test('the forecast is the average of the models, each with its own rain or snow', () => {
+  const h = fakeHourly(4, (i) => ({
+    // cold model: all snow at 10:1 · warm model: all rain · third model ends after 2 h
+    temperature_2m_a: -2, relative_humidity_2m_a: 90, precipitation_a: 3,
+    temperature_2m_b: 8, relative_humidity_2m_b: 90, precipitation_b: i < 3 ? 1 : null,
+    temperature_2m_c: -2, relative_humidity_2m_c: 90, precipitation_c: i < 2 ? 0 : null,
+  }));
+  const mix = blend(h, ['a', 'b', 'c'], 'r10');
+  assert.deepEqual(mix.n, [3, 3, 2, 0]); // a single model left is no average
+  near(mix.snow[0], 1, 1e-9); // (3 + 0 + 0) / 3
+  near(mix.rain[0], 1 / 3, 1e-9);
+  near(mix.t[0], 4 / 3, 1e-9);
+  near(mix.snow[2], 1.5, 1e-9); // (3 + 0) / 2
+  assert.equal(mix.snow[3], null);
+  assert.equal(mix.p[3], null);
+  const rows = buildRows({ snow: mix, air: null, upper: null, elev: 1000, role: 'top' });
+  assert.equal(rows[0].ws, null); // no wind data: the snow is still there
+  near(rows[0].snow, 1, 1e-9);
+  const [p] = aggregatePeriods(rows.slice(1));
+  assert.equal(p.models, 3); // 3 and 2 models → 2.5, shown rounded
+  assert.equal(p.missing, 1);
 });
 
 test('model comparison reads suffixed variables', () => {
@@ -175,26 +194,18 @@ test('two amounts tell the same story when close, or on the same side of 3 cm an
   assert.ok(!sameStory(12, 25));
 });
 
-test('reliability follows the share of the other models that agree', () => {
+test('reliability follows the share of the models that agree with their average', () => {
   const day = (...v) => v.map((x) => ({ top: x, base: x }));
   const ours = { top: 10, base: 10 };
   assert.deepEqual(reliability(ours, day(8, 9, 12, 15, 0), 1), { level: 'high', agree: 4, n: 5 });
-  assert.deepEqual(reliability(ours, day(8, 9, 0, 40, 0), 1), { level: 'mid', agree: 2, n: 5 });
-  assert.deepEqual(reliability(ours, day(8, 0, 0, 40, 0), 1), { level: 'low', agree: 1, n: 5 });
+  assert.deepEqual(reliability(ours, day(8, 9, 0, 40), 1), { level: 'mid', agree: 2, n: 4 });
+  assert.deepEqual(reliability(ours, day(8, 9, 0, 40, 0), 1), { level: 'low', agree: 2, n: 5 });
   // agreeing at the summit alone is not enough
   assert.equal(reliability(ours, Array(5).fill({ top: 10, base: 0 }), 1).level, 'low');
   // a dry day that every model calls dry
   assert.equal(reliability({ top: 0, base: 0 }, day(0, 0, 1, 0, 0), 2).level, 'high');
   assert.equal(reliability(ours, day(10, 10), 1), null); // too few models to tell
   assert.equal(reliability(ours, day(10, 10, 10, 10), 7).level, 'low'); // beyond a week
-});
-
-test('daily totals keep track of which model supplied the hours', () => {
-  const h = fakeHourly(24, () => ({ temperature_2m: -5, relative_humidity_2m: 90, precipitation: 1 }));
-  const rows = buildRows({ surf: { ...h, source: h.time.map((_, i) => (i < 9 ? 'jma_msm' : 'ecmwf_ifs')) }, upper: null, elev: 1000, role: 'top' });
-  const n = {};
-  for (const d of dailyTotals(aggregatePeriods(rows))) for (const [m, k] of Object.entries(d.srcN)) n[m] = (n[m] || 0) + k;
-  assert.deepEqual(n, { jma_msm: 9, ecmwf_ifs: 15 });
 });
 
 test('search understands Chinese, Japanese and English names', async () => {

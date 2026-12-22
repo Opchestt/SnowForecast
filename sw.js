@@ -1,6 +1,6 @@
 // Offline shell: app files come from the network when online (so updates show up
 // right away) and from the cache when offline. Forecast requests are never cached here.
-const CACHE = 'powdercast-v7';
+const CACHE = 'powdercast-v8';
 const SHELL = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/api.js', 'js/snow.js', 'js/resorts.js', 'js/obs.js', 'js/rank.js', 'js/map.js', 'data/snotel.json',
   'data/resorts.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 

@@ -1,8 +1,8 @@
 import {
-  MODELS, mainPlan, comparisonModels, fetchForecast, fetchComparison, fetchRunTimes, COMPARE_DAYS,
+  MODELS, modelsFor, fetchForecast, fetchRunTimes, COMPARE_DAYS,
 } from './api.js';
 import {
-  SLR_MODES, SLOTS, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
+  SLR_MODES, SLOTS, blend, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
   addHours, addDays, reliability,
 } from './snow.js';
 import {
@@ -39,7 +39,7 @@ const store = {
 
 const state = {
   resort: null,
-  plan: [],
+  models: [], // the models averaged for this resort
   runs: {},
   mode: store.get('mode', 'auto'),
   tab: store.get('tab', 'top'),
@@ -47,7 +47,6 @@ const state = {
   over: store.get('over', {}),
   custom: store.get('custom', []),
   fc: null,
-  cmp: null,
   data: null,
   req: 0,
   obsReq: 0,
@@ -95,7 +94,7 @@ async function show(r) {
   store.set('last', r.id);
   const hash = `#r-${r.id}`;
   if (location.hash !== hash) history.replaceState(null, '', hash);
-  state.plan = mainPlan(r.cc);
+  state.models = modelsFor(r.cc);
   state.runs = {};
   document.title = `${displayName(r).main}｜粉雪預報`;
   renderHead();
@@ -110,18 +109,15 @@ async function load({ quiet = false } = {}) {
   const r = state.resort;
   const my = ++state.req;
   const e = elevs(r);
-  fetchRunTimes(state.plan.map((p) => p.id)).then((runs) => {
+  fetchRunTimes(state.models).then((runs) => {
     if (my !== state.req) return;
     state.runs = runs;
-    renderPlan();
+    if (state.data) renderCompare();
   });
   if (!quiet) showLoading(e);
   loadObs({ quiet });
-  // Settle now so a failure here is never an unhandled rejection while the main request runs.
-  const cmpReq = fetchComparison(r, [e.top, e.base], comparisonModels(r.cc))
-    .then((data) => ({ data }), (error) => ({ error }));
   try {
-    const fc = await fetchForecast(r, [e.top, e.mid, e.base], state.plan);
+    const fc = await fetchForecast(r, [e.top, e.mid, e.base]);
     if (my !== state.req) return;
     state.fc = { ...fc, fetched: new Date() };
     compute();
@@ -131,15 +127,6 @@ async function load({ quiet = false } = {}) {
     if (quiet && state.data) return; // keep showing the last good forecast
     renderFail(err);
   }
-  const { data, error } = await cmpReq;
-  if (my !== state.req) return;
-  if (error) {
-    if (!(quiet && state.cmp)) $('compare').innerHTML = `<p class="fail">模型比較載入失敗：${esc(error.message)}</p>`;
-    return;
-  }
-  state.cmp = data;
-  if (state.data) renderDaily(); // now the days can say how reliable they are
-  renderCompare();
 }
 
 // ---------------------------------------------------------------- observed snow
@@ -191,7 +178,6 @@ function obsCard(c, e) {
 
 function showLoading(e) {
   state.fc = null;
-  state.cmp = null;
   state.data = null;
   renderPlan();
   renderNote();
@@ -203,18 +189,17 @@ function showLoading(e) {
 }
 
 function compute() {
-  const { surf, upper } = state.fc;
+  const { snow, air, upper, offset } = state.fc;
   const e = elevs(state.resort);
   const roles = ['top', 'mid', 'base'];
-  const baseTemps = surf[2].hourly.temperature_2m;
+  const mixes = snow.map((loc) => blend(loc.hourly, state.models, state.mode));
   const rows = {};
   roles.forEach((role, k) => {
     rows[role] = buildRows({
-      surf: surf[k].hourly, upper: upper?.hourly || null, elev: e[role], role,
-      mode: state.mode, baseElev: e.base, baseTemps,
+      snow: mixes[k], air, upper, elev: e[role], role, baseElev: e.base, baseTemps: mixes[2].t,
     });
   });
-  const now = localNow(surf[0].utc_offset_seconds);
+  const now = localNow(offset);
   let end = null;
   for (let i = rows.top.length - 1; i >= 0; i--) {
     if (rows.top[i].p != null) {
@@ -222,7 +207,13 @@ function compute() {
       break;
     }
   }
-  state.data = { rows, now, end, fetched: state.fc.fetched, offset: surf[0].utc_offset_seconds };
+  // Each model on its own, for the reliability of each day and the comparison table.
+  const each = state.models.map((m) => ({
+    m,
+    top: modelDaily(snow[0].hourly, m, state.mode, now),
+    base: modelDaily(snow[2].hourly, m, state.mode, now),
+  }));
+  state.data = { rows, each, now, end, fetched: state.fc.fetched, offset };
 }
 
 // ---------------------------------------------------------------- rendering
@@ -256,27 +247,13 @@ function runLabel(unix) {
 }
 
 function renderPlan() {
-  const d = state.data;
-  $('plan').innerHTML = state.plan.map((p) => {
-    const m = MODELS[p.id];
-    const bits = [m.res];
-    if (d) {
-      const last = d.rows.top.filter((x) => x.src === p.id && x.time > d.now).pop();
-      bits.push(last ? `至 ${timeLabel(last.time)}` : '這次沒有資料');
-    }
-    const run = state.runs[p.id];
-    if (run?.init) bits.push(`${runLabel(run.init)} 起報`);
-    return `<div class="step"><b>${esc(m.name)}</b><span>${bits.join('・')}</span></div>`;
-  }).join('<span class="arr" aria-hidden="true">→</span>');
+  $('plan').innerHTML = `<div class="step"><b>${state.models.length} 個模型的平均</b><span>${state.models.map((m) => esc(MODELS[m].short)).join('・')}</span></div>`;
 }
 
 function renderNote() {
   const d = state.data;
-  const parts = [];
-  if (state.plan.length === 1) parts.push(MODELS[state.plan[0].id].note);
-  else parts.push('MSM 每 3 小時、ECMWF 每 6 小時出新的一輪');
-  if (d) parts.push(`資料取得於 ${d.fetched.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}，頁面開著時每 30 分鐘自動更新`);
-  $('model-note').textContent = `${parts.join('；')}。`;
+  $('model-note').textContent = `各模型每 3–12 小時出新的一輪${d
+    ? `；資料取得於 ${d.fetched.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}，頁面開著時每 30 分鐘自動更新` : ''}。`;
 }
 
 function renderFavs() {
@@ -405,7 +382,7 @@ function renderRank() {
   $('legend-win').textContent = `${WINDOWS[win].label}新雪`;
   const at = new Date(rk.t).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
   const past = WINDOWS[win].to <= 0;
-  $('rank-note').textContent = `${reg.name}纜車數最多的 ${rk.items.length} 個雪場，山頂標高的新雪量，用 ${reg.modelName} 的預報計算`
+  $('rank-note').textContent = `${reg.name}纜車數最多的 ${rk.items.length} 個雪場，山頂標高的新雪量，用 ${reg.modelName} 三個模型的平均計算`
     + `${past ? '（過去的量也是模型算的，不是實測）' : ''}。地圖上的顏色由附近雪場的數值平滑推估，離雪場越遠越淡。資料取得於 ${at}，每小時更新。`;
   if (snowMap) {
     const points = rk.items.map((it) => {
@@ -463,6 +440,7 @@ function renderFail(err) {
   $('board').innerHTML = `<div class="fail" style="grid-column:1/-1">${esc(msg)}<br><button type="button" id="retry">重試</button></div>`;
   $('daily').innerHTML = '';
   $('detail').innerHTML = '';
+  $('compare').innerHTML = '';
   $('retry').addEventListener('click', load);
 }
 
@@ -473,6 +451,7 @@ function renderForecast() {
   renderDaily();
   renderTabs();
   renderDetail();
+  renderCompare();
 }
 
 function renderBoard() {
@@ -503,7 +482,7 @@ function renderBoard() {
     </article>`;
   };
   let html = card('top') + card('base');
-  if (incomplete && end) html += `<p class="note" style="grid-column:1/-1;color:#fff;opacity:.8;margin:0">＊ 此模型只預報到 ${timeLabel(end)}，總量只算到那時。</p>`;
+  if (incomplete && end) html += `<p class="note" style="grid-column:1/-1;color:#fff;opacity:.8;margin:0">＊ 預報只到 ${timeLabel(end)}，總量只算到那時。</p>`;
   $('board').innerHTML = html;
 
   const top = dailyTotals(aggregatePeriods(rows.top, now));
@@ -523,25 +502,14 @@ function renderBoard() {
 
 const TRUST = { high: '高', mid: '中', low: '低' };
 
-/**
- * How far to trust each day of the daily chart: Map of date → reliability().
- * Empty until the other models have loaded.
- */
+/** How far to trust each day of the daily chart: Map of date → reliability(). */
 function dayTrust(top, base) {
   const out = new Map();
-  const cmp = state.cmp;
-  if (!cmp || cmp.length < 2) return out;
-  const { now } = state.data;
-  const models = comparisonModels(state.resort.cc).map((m) => ({
-    m, top: modelDaily(cmp[0].hourly, m, state.mode, now), base: modelDaily(cmp[1].hourly, m, state.mode, now),
-  }));
   top.forEach((d, lead) => {
-    const hours = Object.values(d.srcN).reduce((a, b) => a + b, 0);
-    const others = models
-      // A model that supplied half the day or more would only be agreeing with itself.
-      .filter(({ m, top: t }) => t.get(d.date)?.n && !t.get(d.date).missing && !((d.srcN[m] || 0) >= hours / 2))
+    const models = state.data.each
+      .filter((x) => x.top.get(d.date)?.n && !x.top.get(d.date).missing) // only models with the whole day
       .map((x) => ({ top: x.top.get(d.date).snow, base: x.base.get(d.date)?.snow ?? 0 }));
-    const r = reliability({ top: d.snow, base: base.get(d.date)?.snow ?? 0 }, others, lead);
+    const r = reliability({ top: d.snow, base: base.get(d.date)?.snow ?? 0 }, models, lead);
     if (r) out.set(d.date, r);
   });
   return out;
@@ -549,13 +517,14 @@ function dayTrust(top, base) {
 
 function trustTag(r) {
   if (!r) return '';
-  const why = r.agree == null ? '一週以後的預報變動很大' : `其他 ${r.n} 個模型中，${r.agree} 個和這個數字接近`;
+  const why = r.agree == null ? '一週以後的預報變動很大' : `${r.n} 個模型中，${r.agree} 個和這個平均值接近`;
   return `<span class="${r.level}" title="${why}">可靠度${TRUST[r.level]}</span>`;
 }
 
 function renderDaily() {
   const { rows, now } = state.data;
   const top = dailyTotals(aggregatePeriods(rows.top, now));
+  if (top.length > 1 && top.at(-1).slots < SLOTS.length) top.pop(); // the forecast ends during that day
   const base = new Map(dailyTotals(aggregatePeriods(rows.base, now)).map((d) => [d.date, d]));
   const max = Math.max(10, ...top.map((d) => d.snow), ...[...base.values()].map((d) => d.snow));
   const today = now.slice(0, 10);
@@ -604,7 +573,7 @@ function renderDetail() {
       <tr><th class="rl">時段</th>${ps.map((p, i) => `<th class="sl${first(p, i) ? ' first' : ''}">${SLOTS[p.slot]}</th>`).join('')}</tr>
     </thead>
     <tbody>
-      ${state.plan.length > 1 ? row('模型', (p, i) => td(p, i, 'src', esc(MODELS[p.src]?.short ?? ''))) : ''}
+      ${row('模型數', (p, i) => td(p, i, 'src', String(p.models), `${p.models} 個模型的平均`))}
       ${row('天氣', (p, i) => td(p, i, 'ic', `<svg role="img" aria-label="${ICON_LABEL[p.icon]}"><use href="#i-${p.icon}"/></svg>`, ICON_LABEL[p.icon]))}
       ${row('新雪 cm', (p, i) => td(p, i, `sn ${snowLevel(p.snow)}`, snowCell(p.snow), p.missing ? `只有 ${p.n} 小時資料` : ''))}
       ${row('降雨 mm', (p, i) => td(p, i, 'rn', p.rain >= 0.3 ? (p.rain < 1 ? '<1' : Math.round(p.rain)) : ''))}
@@ -618,17 +587,9 @@ function renderDetail() {
 }
 
 function renderCompare() {
-  const cmp = state.cmp;
-  if (!cmp || cmp.length < 2) return;
-  const models = comparisonModels(state.resort.cc);
-  const now = localNow(cmp[0].utc_offset_seconds);
+  const { rows, each: table, now } = state.data;
   const today = now.slice(0, 10);
   const days = Array.from({ length: COMPARE_DAYS }, (_, i) => addDays(today, i));
-  const table = models.map((m) => ({
-    m,
-    top: modelDaily(cmp[0].hourly, m, state.mode, now),
-    base: modelDaily(cmp[1].hourly, m, state.mode, now),
-  }));
   const cell = (t, b) => {
     if (!t || t.n === 0) return '<td class="na">—</td>';
     const part = t.missing > 0;
@@ -651,24 +612,20 @@ function renderCompare() {
   const rowsHtml = table.map((tbl) => {
     const info = MODELS[tbl.m];
     const tot = totals(tbl);
-    const hl = state.plan.some((p) => p.id === tbl.m) ? ' class="hl"' : '';
-    return `<tr${hl}><th class="m" scope="row">${esc(info.name)}<small>${info.res}</small></th>
+    const run = state.runs[tbl.m];
+    return `<tr><th class="m" scope="row">${esc(info.name)}<small>${info.res}${run ? `<br>${runLabel(run)} 起報` : ''}</small></th>
       ${days.map((d) => cell(tbl.top.get(d), tbl.base.get(d))).join('')}
       <td class="tot"><b>${cm(tot.t)}</b> <span>/ ${cm(tot.b)}</span>${tot.n < days.length ? `<br><span>（約 ${Math.max(1, tot.n)} 天）</span>` : ''}</td></tr>`;
   }).join('');
-  const avg = days.map((d) => {
-    const ok = table.filter((tbl) => {
-      const x = tbl.top.get(d);
-      return x && x.n && !x.missing;
-    });
-    if (!ok.length) return '<td class="na">—</td>';
-    const t = ok.reduce((s, tbl) => s + tbl.top.get(d).snow, 0) / ok.length;
-    const b = ok.reduce((s, tbl) => s + (tbl.base.get(d)?.snow ?? 0), 0) / ok.length;
-    return `<td><b>${cm(t)}</b> <span>/ ${cm(b)}</span></td>`;
-  }).join('');
+  // The average is the forecast itself, so it always matches the daily chart.
+  const main = {};
+  for (const k of ['top', 'base']) main[k] = new Map(dailyTotals(aggregatePeriods(rows[k], now)).map((d) => [d.date, d]));
+  const sum = (k) => days.reduce((s, d) => s + (main[k].get(d)?.snow ?? 0), 0);
+  const avg = days.map((d) => (main.top.has(d)
+    ? `<td><b>${cm(main.top.get(d).snow)}</b> <span>/ ${cm(main.base.get(d)?.snow ?? 0)}</span></td>` : '<td class="na">—</td>')).join('');
   $('compare').innerHTML = `<table class="cmp">
     <thead><tr><th class="m">模型</th>${days.map((d, i) => `<th>${i === 0 ? '今天' : dayLabel(d)}</th>`).join('')}<th>${days.length} 天合計</th></tr></thead>
-    <tbody>${rowsHtml}<tr class="avg"><th class="m" scope="row">平均<small>資料完整的模型</small></th>${avg}<td class="tot"></td></tr></tbody>
+    <tbody>${rowsHtml}<tr class="avg hl"><th class="m" scope="row">平均<small>本站的預報</small></th>${avg}<td class="tot"><b>${cm(sum('top'))}</b> <span>/ ${cm(sum('base'))}</span></td></tr></tbody>
   </table>`;
 }
 
@@ -771,7 +728,6 @@ function bind() {
       compute();
       renderForecast();
     }
-    if (state.cmp) renderCompare();
     renderRank();
   });
 

@@ -50,7 +50,7 @@ test('candidates: biggest resorts of the region by lifts, then vertical', () => 
 
 test('snow sums: past and future windows, every snow-to-liquid mode', () => {
   // 1 mm every hour at -10 °C in the past, 2 mm per hour at +8 °C (rain) in the future
-  const s = snowSums(hours((h) => (h <= 0 ? { p: 1, t: -10 } : { p: 2, t: 8 })), NOW);
+  const s = snowSums(hours((h) => (h <= 0 ? { p: 1, t: -10 } : { p: 2, t: 8 })), NOW, [null]);
   const perHour = slr(-10) / 10;
   near(s.auto.p24, 24 * perHour, 0.1);
   near(s.auto.p72, 72 * perHour, 0.1);
@@ -63,15 +63,29 @@ test('snow sums: past and future windows, every snow-to-liquid mode', () => {
 });
 
 test('snow sums: a window missing more than 3 hours is unknown', () => {
-  const s = snowSums(hours((h) => ({ p: h > -10 && h <= -5 ? null : 1, t: -5 })), NOW);
+  const s = snowSums(hours((h) => ({ p: h > -10 && h <= -5 ? null : 1, t: -5 })), NOW, [null]);
   assert.equal(s.auto.p24, null);
   assert.equal(s.auto.p168, null);
   assert.ok(s.auto.f72 > 0);
   // the forecast running out early (e.g. a model that ends after 4 days)
-  const short = snowSums(hours((h) => ({ p: h > 96 ? null : 1, t: -5 })), NOW);
+  const short = snowSums(hours((h) => ({ p: h > 96 ? null : 1, t: -5 })), NOW, [null]);
   assert.equal(short.auto.f168, null);
   assert.ok(short.auto.f72 > 0);
   assert.ok(short.auto.p24 > 0);
+});
+
+test('snow sums: averaged over the region\'s models, whichever are left', () => {
+  const a = hours(() => ({ p: 1, t: -5 }));
+  const b = hours((h) => ({ p: h > 96 ? null : 3, t: -5 }));
+  const c = hours((h) => ({ p: 2, t: h > 0 ? 9 : -5 }));
+  const h = { time: a.time };
+  for (const [m, x] of Object.entries({ a, b, c })) {
+    for (const k of ['temperature_2m', 'relative_humidity_2m', 'precipitation']) h[`${k}_${m}`] = x[k];
+  }
+  const s = snowSums(h, NOW, ['a', 'b', 'c']);
+  near(s.r10.p24, 24 * 2, 0.06); // (1 + 3 + 2) / 3 mm at 10:1
+  near(s.r10.f24, 24 * (4 / 3), 0.06); // c brings rain
+  near(s.r10.f168, 96 * (4 / 3) + 72 * 0.5, 0.06); // b has ended: a and c only
 });
 
 test('ranked: highest first, unknowns dropped, limited', () => {
@@ -106,7 +120,7 @@ test('fetchRanking: summits in chunks of 100 locations, then served from cache',
     const q = new URL(urls[0]).searchParams;
     assert.equal(q.get('latitude').split(',').length, 100);
     assert.equal(q.get('elevation').split(',')[1], '1001');
-    assert.equal(q.get('models'), 'jma_seamless');
+    assert.equal(q.get('models'), REGIONS.jp.models.join(','));
     assert.equal(q.get('past_hours'), '167');
     assert.equal(q.get('forecast_hours'), '169');
     assert.equal(new URL(urls[2]).searchParams.get('latitude').split(',').length, 30);

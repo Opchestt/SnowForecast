@@ -1,20 +1,21 @@
 // "Where has it snowed the most?" — model snowfall at the summits of many
 // resorts, fetched from Open-Meteo per region; drives the snow map and the ranking.
 import { getJSON } from './api.js';
-import { splitPrecip, SLR_MODES } from './snow.js';
+import { blend, SLR_MODES } from './snow.js';
 
 const EUROPE = ['AT', 'CH', 'FR', 'IT', 'DE', 'LI', 'AD', 'ES', 'NO', 'SE', 'FI', 'IS', 'SI', 'HR', 'SK', 'CZ', 'PL',
   'HU', 'RO', 'BG', 'RS', 'BA', 'ME', 'MK', 'AL', 'GR', 'GB', 'BE', 'NL', 'LU', 'PT', 'UA', 'EE', 'LV', 'LT'];
 
-// model: Japan uses JMA's own models (MSM 5 km, then GSM) for the past week and
-// next days; elsewhere Open-Meteo's best_match picks the regional model.
+// models: averaged. Three models with three variables each still count as one Open-Meteo
+// call per resort, and come within a few percent of the full average on the resort pages.
+// jma_seamless is MSM (5 km) for as long as it runs, then GSM.
 // view: the map's starting view, [[south, west], [north, east]].
-const AUTO = 'Open-Meteo 自動選擇的模型';
+const GLOBAL = { models: ['ecmwf_ifs', 'gfs_seamless', 'icon_seamless'], modelName: 'ECMWF、GFS、ICON' };
 export const REGIONS = {
-  jp: { name: '日本', ccs: ['JP'], n: 250, model: 'jma_seamless', modelName: 'JMA MSM／GSM', view: [[33, 130.5], [45.5, 145.5]] },
-  na: { name: '北美', ccs: ['US', 'CA'], n: 250, model: 'best_match', modelName: AUTO, view: [[34, -125], [53, -67]] },
-  eu: { name: '歐洲', ccs: EUROPE, n: 250, model: 'best_match', modelName: AUTO, view: [[42, -2], [48.8, 16.5]] },
-  ea: { name: '韓國・中國', ccs: ['KR', 'CN'], n: 100, model: 'best_match', modelName: AUTO, view: [[36, 114], [42.5, 129.5]] },
+  jp: { name: '日本', ccs: ['JP'], n: 250, models: ['jma_seamless', 'ecmwf_ifs', 'gfs_seamless'], modelName: 'JMA、ECMWF、GFS', view: [[33, 130.5], [45.5, 145.5]] },
+  na: { name: '北美', ccs: ['US', 'CA'], n: 250, ...GLOBAL, view: [[34, -125], [53, -67]] },
+  eu: { name: '歐洲', ccs: EUROPE, n: 250, ...GLOBAL, view: [[42, -2], [48.8, 16.5]] },
+  ea: { name: '韓國・中國', ccs: ['KR', 'CN'], n: 100, ...GLOBAL, view: [[36, 114], [42.5, 129.5]] },
 };
 
 // Hours relative to now; each hourly value covers the hour ending at its time.
@@ -41,25 +42,23 @@ export function candidates(list, key) {
 }
 
 /**
- * Snow (cm) in each window for every snow-to-liquid mode, from one location's
- * hourly data (time in Unix seconds). A window missing more than 3 hours is null.
+ * Snow (cm) in each window for every snow-to-liquid mode, from one location's hourly
+ * data (time in Unix seconds), averaged over `models`. A window missing more than
+ * 3 hours is null.
  */
-export function snowSums(hourly, now) {
+export function snowSums(hourly, now, models) {
   const wins = Object.entries(WINDOWS);
   const modes = Object.keys(SLR_MODES);
   const sum = Object.fromEntries(modes.map((m) => [m, Object.fromEntries(wins.map(([k]) => [k, 0]))]));
   const n = Object.fromEntries(wins.map(([k]) => [k, 0]));
-  const P = hourly.precipitation;
-  const T = hourly.temperature_2m;
-  const RH = hourly.relative_humidity_2m;
+  const mixes = Object.fromEntries(modes.map((m) => [m, blend(hourly, models, m)]));
   hourly.time.forEach((t, i) => {
     const h = (t - now) / 3600;
     const inside = wins.filter(([, w]) => h > w.from && h <= w.to).map(([k]) => k);
-    if (!inside.length || typeof P[i] !== 'number') return;
-    for (const k of inside) n[k]++;
-    for (const m of modes) {
-      const { snow } = splitPrecip(P[i], T[i], RH[i], m);
-      for (const k of inside) sum[m][k] += snow;
+    if (!inside.length || mixes.auto.snow[i] == null) return;
+    for (const k of inside) {
+      n[k]++;
+      for (const m of modes) sum[m][k] += mixes[m].snow[i];
     }
   });
   for (const m of modes) {
@@ -80,7 +79,7 @@ export function ranked(items, win, mode, limit = 15) {
 }
 
 const TTL = 60 * 60 * 1000;
-const VERSION = 2; // bump when the cached shape changes
+const VERSION = 3; // bump when the cached values change
 const CHUNK = 100; // locations per request, to keep URLs short
 const memo = new Map();
 
@@ -130,7 +129,7 @@ export async function fetchRanking(key, list, { nowMs = Date.now() } = {}) {
       longitude: c.map((r) => r.lon).join(','),
       elevation: c.map((r) => r.top).join(','),
       hourly: 'temperature_2m,relative_humidity_2m,precipitation',
-      models: reg.model,
+      models: reg.models.join(','),
       past_hours: 167, // with the current hour: now-167 h … now+168 h
       forecast_hours: 169,
       timeformat: 'unixtime',
@@ -139,7 +138,7 @@ export async function fetchRanking(key, list, { nowMs = Date.now() } = {}) {
   }));
   const locs = parts.flat();
   const now = Math.floor(nowMs / 3600000) * 3600;
-  const out = { v: VERSION, t: nowMs, items: rs.map((r, i) => ({ id: r.id, sums: snowSums(locs[i].hourly, now) })) };
+  const out = { v: VERSION, t: nowMs, items: rs.map((r, i) => ({ id: r.id, sums: snowSums(locs[i].hourly, now, reg.models) })) };
   writeCache(key, out);
   return out;
 }

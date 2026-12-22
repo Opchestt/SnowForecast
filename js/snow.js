@@ -151,15 +151,46 @@ export function pick(hourly, name, model) {
 }
 
 /**
+ * Average of several models, hour by hour. Snow and rain are worked out for each model
+ * from its own temperature and humidity, then averaged, so a model that is just warm
+ * enough for rain doesn't turn everyone's snow into rain. `n` counts the models behind
+ * each hour; an hour with only one of several models left has no value.
+ */
+export function blend(hourly, models, mode = 'auto') {
+  const cols = models.map((m) => ({
+    T: pick(hourly, 'temperature_2m', m), RH: pick(hourly, 'relative_humidity_2m', m), P: pick(hourly, 'precipitation', m),
+  }));
+  const need = Math.min(2, models.length);
+  const out = { time: hourly.time, t: [], p: [], snow: [], rain: [], n: [] };
+  hourly.time.forEach((_, i) => {
+    const s = { t: 0, p: 0, snow: 0, rain: 0 };
+    let n = 0;
+    for (const { T, RH, P } of cols) {
+      const t = num(T[i]);
+      const p = num(P[i]);
+      if (t == null || p == null) continue;
+      const { snow, rain } = splitPrecip(p, t, num(RH[i]), mode);
+      n++;
+      s.t += t;
+      s.p += p;
+      s.snow += snow;
+      s.rain += rain;
+    }
+    for (const k of ['t', 'p', 'snow', 'rain']) out[k].push(n >= need ? s[k] / n : null);
+    out.n.push(n >= need ? n : 0);
+  });
+  return out;
+}
+
+/**
  * Merge several models into one hourly block: each hour comes whole from the first
- * model in `models` that has a value for `keyVar` then. `source` names that model.
+ * model in `models` that has a value for `keyVar` then.
  */
 export function stitch(hourly, models, vars, keyVar) {
-  const out = { time: hourly.time, source: [] };
+  const out = { time: hourly.time };
   for (const v of vars) out[v] = [];
   hourly.time.forEach((_, i) => {
     const m = models.find((mm) => num(pick(hourly, keyVar, mm)[i]) != null) ?? null;
-    out.source.push(m);
     for (const v of vars) out[v].push(m ? num(pick(hourly, v, m)[i]) ?? null : null);
   });
   return out;
@@ -167,34 +198,25 @@ export function stitch(hourly, models, vars, keyVar) {
 
 /**
  * Hourly rows for one elevation.
- * surf: Open-Meteo hourly block for this elevation; upper: hourly block of
- * pressure-level data (or null); role: 'top' | 'mid' | 'base'.
+ * snow: blend() for this elevation; air: hourly wind and cloud (or null); upper: hourly
+ * pressure-level data (or null); role: 'top' | 'mid' | 'base'; baseTemps: the base's
+ * blended temperatures, for the freezing level.
  */
-export function buildRows({ surf, upper, model, upperModel, elev, role, mode = 'auto', baseElev, baseTemps }) {
-  const time = surf.time;
-  const T = pick(surf, 'temperature_2m', model);
-  const RH = pick(surf, 'relative_humidity_2m', model);
-  const P = pick(surf, 'precipitation', model);
-  const CC = pick(surf, 'cloud_cover', model);
-  const WS = pick(surf, 'wind_speed_10m', model);
-  const WD = pick(surf, 'wind_direction_10m', model);
-  const G = pick(surf, 'wind_gusts_10m', model);
+export function buildRows({ snow: mix, air, upper, elev, role, baseElev, baseTemps }) {
+  const index = (block) => new Map((block?.time || []).map((t, i) => [t, i]));
+  const airIdx = index(air);
+  const upIdx = index(upper);
+  const at = (block, name, i) => (i == null ? null : num(block[name]?.[i]));
 
-  const upIdx = new Map();
-  if (upper) upper.time.forEach((t, i) => upIdx.set(t, i));
-  const lv = (name, p, i) => num(pick(upper, `${name}_${p}hPa`, upperModel)[i]);
-
-  return time.map((tm, i) => {
-    const t = num(T[i]);
-    const rh = num(RH[i]);
-    const p = num(P[i]);
-    const { snow, rain } = splitPrecip(p, t, rh, mode);
+  return mix.time.map((tm, i) => {
+    const a = airIdx.get(tm);
+    const j = upIdx.get(tm);
+    const lv = (name, p) => at(upper, `${name}_${p}hPa`, j);
     let fl = null;
     let free = null;
     const tb = baseTemps ? num(baseTemps[i]) : null;
-    const j = upIdx.get(tm);
-    if (upper && j != null) {
-      const levels = LEVELS.map((lvl) => ({ z: lv('geopotential_height', lvl, j), t: lv('temperature', lvl, j) }));
+    if (j != null) {
+      const levels = LEVELS.map((lvl) => ({ z: lv('geopotential_height', lvl), t: lv('temperature', lvl) }));
       if (tb != null && num(baseElev) != null) {
         // Levels below the base are extrapolated under the terrain: use the base's own
         // temperature there instead, and only real air above it.
@@ -203,19 +225,20 @@ export function buildRows({ surf, upper, model, upperModel, elev, role, mode = '
           : freezingLevel([{ z: baseElev, t: tb }, ...levels.filter((l) => l.z != null && l.z > baseElev)]);
       } else fl = freezingLevel(levels);
       free = windAt(elev, [925, 850, 700].map((lvl) => ({
-        z: lv('geopotential_height', lvl, j), ws: lv('wind_speed', lvl, j), wd: lv('wind_direction', lvl, j),
+        z: lv('geopotential_height', lvl), ws: lv('wind_speed', lvl), wd: lv('wind_direction', lvl),
       })));
     }
     if (fl == null && tb != null) fl = freezingLevelFromSurface(tb, baseElev);
-    let ws = num(WS[i]);
-    let wd = num(WD[i]);
+    let ws = at(air, 'wind_speed_10m', a);
+    let wd = at(air, 'wind_direction_10m', a);
     if (free && role === 'top') ({ ws, wd } = free);
     else if (free && role === 'mid' && ws != null) {
       ws = (ws + free.ws) / 2;
       wd = free.wd;
     }
     return {
-      time: tm, t, rh, p, snow, rain, ws, wd, gust: num(G[i]), cloud: num(CC[i]), fl, src: surf.source?.[i] ?? null,
+      time: tm, t: mix.t[i], p: mix.p[i], snow: mix.snow[i], rain: mix.rain[i], n: mix.n[i],
+      ws, wd, gust: at(air, 'wind_gusts_10m', a), cloud: at(air, 'cloud_cover', a), fl,
     };
   });
 }
@@ -223,7 +246,7 @@ export function buildRows({ surf, upper, model, upperModel, elev, role, mode = '
 function emptyPeriod(date, slot) {
   return {
     date, slot, n: 0, missing: 0, snow: 0, rain: 0, precip: 0, tMin: null, tMax: null,
-    wsMax: null, wd: null, gustMax: null, cloudSum: 0, cloudN: 0, flSum: 0, flN: 0, srcN: {},
+    wsMax: null, wd: null, gustMax: null, cloudSum: 0, cloudN: 0, flSum: 0, flN: 0, modelSum: 0,
   };
 }
 
@@ -241,7 +264,7 @@ export function aggregatePeriods(rows, after = null) {
       continue;
     }
     a.n++;
-    if (r.src) a.srcN[r.src] = (a.srcN[r.src] || 0) + 1;
+    a.modelSum += r.n;
     a.snow += r.snow;
     a.rain += r.rain;
     a.precip += r.p;
@@ -270,7 +293,7 @@ export function aggregatePeriods(rows, after = null) {
       ...a,
       cloud: a.cloudN ? a.cloudSum / a.cloudN : null,
       fl: a.flN ? a.flSum / a.flN : null,
-      src: Object.entries(a.srcN).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null,
+      models: Math.round(a.modelSum / a.n), // models behind the average
       icon: periodIcon(a),
     }));
 }
@@ -292,9 +315,8 @@ export function periodIcon(a) {
 export function dailyTotals(periods) {
   const days = new Map();
   for (const p of periods) {
-    if (!days.has(p.date)) days.set(p.date, { date: p.date, snow: 0, rain: 0, slots: 0, missing: 0, srcN: {} });
+    if (!days.has(p.date)) days.set(p.date, { date: p.date, snow: 0, rain: 0, slots: 0, missing: 0 });
     const d = days.get(p.date);
-    for (const [m, n] of Object.entries(p.srcN)) d.srcN[m] = (d.srcN[m] || 0) + n;
     d.snow += p.snow;
     d.rain += p.rain;
     d.slots++;
@@ -355,15 +377,15 @@ export function sameStory(a, b) {
 
 /**
  * Reliability of one day: { level: 'high' | 'mid' | 'low', agree, n }, or null when
- * there are too few other models to tell. It is the share of the other models telling
- * the same story as our figure, at both the summit and the base.
- * ours: { top, base } cm; others: [{ top, base }] cm; lead: days ahead (0 = today).
+ * there are too few models to tell. It is the share of the models telling the same
+ * story as their average, at both the summit and the base.
+ * ours: { top, base } cm; models: [{ top, base }] cm; lead: days ahead (0 = today).
  */
-export function reliability(ours, others, lead) {
-  const n = others.length;
+export function reliability(ours, models, lead) {
+  const n = models.length;
   if (lead >= 7) return { level: 'low', agree: null, n };
   if (n < 3) return null;
-  const agree = others.filter((o) => sameStory(ours.top, o.top) && sameStory(ours.base, o.base)).length;
+  const agree = models.filter((m) => sameStory(ours.top, m.top) && sameStory(ours.base, m.base)).length;
   const share = agree / n;
-  return { level: share >= 0.75 ? 'high' : share >= 0.4 ? 'mid' : 'low', agree, n };
+  return { level: share >= 0.75 ? 'high' : share >= 0.5 ? 'mid' : 'low', agree, n };
 }
