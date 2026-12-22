@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   wetBulb, snowFraction, slr, splitPrecip, freezingLevel, freezingLevelFromSurface, windAt,
   periodOf, addHours, addDays, localNow, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, stitch,
+  sameStory, reliability,
 } from '../js/snow.js';
 import { norm, search, loadResorts } from '../js/resorts.js';
 
@@ -162,6 +163,38 @@ test('model comparison reads suffixed variables', () => {
   const sum = (m) => [...m.values()].reduce((s, d) => s + d.snow, 0);
   near(sum(msm), 24 * 1.2, 1e-6);
   assert.ok(sum(gfs) < 1);
+});
+
+test('two amounts tell the same story when close, or on the same side of 3 cm and within a factor of two', () => {
+  assert.ok(sameStory(0, 0));
+  assert.ok(sameStory(0.2, 2.5));
+  assert.ok(!sameStory(1, 4)); // no snow day against a snow day
+  assert.ok(sameStory(2.4, 3.6)); // straddles 3 cm, but only just
+  assert.ok(sameStory(4, 7));
+  assert.ok(sameStory(12, 24));
+  assert.ok(!sameStory(12, 25));
+});
+
+test('reliability follows the share of the other models that agree', () => {
+  const day = (...v) => v.map((x) => ({ top: x, base: x }));
+  const ours = { top: 10, base: 10 };
+  assert.deepEqual(reliability(ours, day(8, 9, 12, 15, 0), 1), { level: 'high', agree: 4, n: 5 });
+  assert.deepEqual(reliability(ours, day(8, 9, 0, 40, 0), 1), { level: 'mid', agree: 2, n: 5 });
+  assert.deepEqual(reliability(ours, day(8, 0, 0, 40, 0), 1), { level: 'low', agree: 1, n: 5 });
+  // agreeing at the summit alone is not enough
+  assert.equal(reliability(ours, Array(5).fill({ top: 10, base: 0 }), 1).level, 'low');
+  // a dry day that every model calls dry
+  assert.equal(reliability({ top: 0, base: 0 }, day(0, 0, 1, 0, 0), 2).level, 'high');
+  assert.equal(reliability(ours, day(10, 10), 1), null); // too few models to tell
+  assert.equal(reliability(ours, day(10, 10, 10, 10), 7).level, 'low'); // beyond a week
+});
+
+test('daily totals keep track of which model supplied the hours', () => {
+  const h = fakeHourly(24, () => ({ temperature_2m: -5, relative_humidity_2m: 90, precipitation: 1 }));
+  const rows = buildRows({ surf: { ...h, source: h.time.map((_, i) => (i < 9 ? 'jma_msm' : 'ecmwf_ifs')) }, upper: null, elev: 1000, role: 'top' });
+  const n = {};
+  for (const d of dailyTotals(aggregatePeriods(rows))) for (const [m, k] of Object.entries(d.srcN)) n[m] = (n[m] || 0) + k;
+  assert.deepEqual(n, { jma_msm: 9, ecmwf_ifs: 15 });
 });
 
 test('search understands Chinese, Japanese and English names', async () => {

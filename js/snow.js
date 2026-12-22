@@ -292,8 +292,9 @@ export function periodIcon(a) {
 export function dailyTotals(periods) {
   const days = new Map();
   for (const p of periods) {
-    if (!days.has(p.date)) days.set(p.date, { date: p.date, snow: 0, rain: 0, slots: 0, missing: 0 });
+    if (!days.has(p.date)) days.set(p.date, { date: p.date, snow: 0, rain: 0, slots: 0, missing: 0, srcN: {} });
     const d = days.get(p.date);
+    for (const [m, n] of Object.entries(p.srcN)) d.srcN[m] = (d.srcN[m] || 0) + n;
     d.snow += p.snow;
     d.rain += p.rain;
     d.slots++;
@@ -338,4 +339,31 @@ export function modelDaily(hourly, model, mode, after) {
     d.n++;
   });
   return days;
+}
+
+// ---- how far to trust one day's snowfall
+
+/**
+ * Do two amounts (cm) tell the same story? Either they are within 1.5 cm, or both are
+ * snow days (3 cm or more) or neither is, and they differ by no more than 3 cm or a
+ * factor of two. Checked against a winter of station snowfall: see README.
+ */
+export function sameStory(a, b) {
+  const gap = Math.abs(a - b);
+  return gap <= 1.5 || ((a >= 3) === (b >= 3) && gap <= Math.max(3, 0.5 * Math.max(a, b)));
+}
+
+/**
+ * Reliability of one day: { level: 'high' | 'mid' | 'low', agree, n }, or null when
+ * there are too few other models to tell. It is the share of the other models telling
+ * the same story as our figure, at both the summit and the base.
+ * ours: { top, base } cm; others: [{ top, base }] cm; lead: days ahead (0 = today).
+ */
+export function reliability(ours, others, lead) {
+  const n = others.length;
+  if (lead >= 7) return { level: 'low', agree: null, n };
+  if (n < 3) return null;
+  const agree = others.filter((o) => sameStory(ours.top, o.top) && sameStory(ours.base, o.base)).length;
+  const share = agree / n;
+  return { level: share >= 0.75 ? 'high' : share >= 0.4 ? 'mid' : 'low', agree, n };
 }

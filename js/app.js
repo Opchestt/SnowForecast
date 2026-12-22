@@ -3,7 +3,7 @@ import {
 } from './api.js';
 import {
   SLR_MODES, SLOTS, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
-  addHours, addDays,
+  addHours, addDays, reliability,
 } from './snow.js';
 import {
   loadResorts, allResorts, findById, findByName, search, displayName, regionLabel, DEFAULT_ID,
@@ -138,6 +138,7 @@ async function load({ quiet = false } = {}) {
     return;
   }
   state.cmp = data;
+  if (state.data) renderDaily(); // now the days can say how reliable they are
   renderCompare();
 }
 
@@ -520,12 +521,45 @@ function renderBoard() {
   } else p.hidden = true;
 }
 
+const TRUST = { high: '高', mid: '中', low: '低' };
+
+/**
+ * How far to trust each day of the daily chart: Map of date → reliability().
+ * Empty until the other models have loaded.
+ */
+function dayTrust(top, base) {
+  const out = new Map();
+  const cmp = state.cmp;
+  if (!cmp || cmp.length < 2) return out;
+  const { now } = state.data;
+  const models = comparisonModels(state.resort.cc).map((m) => ({
+    m, top: modelDaily(cmp[0].hourly, m, state.mode, now), base: modelDaily(cmp[1].hourly, m, state.mode, now),
+  }));
+  top.forEach((d, lead) => {
+    const hours = Object.values(d.srcN).reduce((a, b) => a + b, 0);
+    const others = models
+      // A model that supplied half the day or more would only be agreeing with itself.
+      .filter(({ m, top: t }) => t.get(d.date)?.n && !t.get(d.date).missing && !((d.srcN[m] || 0) >= hours / 2))
+      .map((x) => ({ top: x.top.get(d.date).snow, base: x.base.get(d.date)?.snow ?? 0 }));
+    const r = reliability({ top: d.snow, base: base.get(d.date)?.snow ?? 0 }, others, lead);
+    if (r) out.set(d.date, r);
+  });
+  return out;
+}
+
+function trustTag(r) {
+  if (!r) return '';
+  const why = r.agree == null ? '一週以後的預報變動很大' : `其他 ${r.n} 個模型中，${r.agree} 個和這個數字接近`;
+  return `<span class="${r.level}" title="${why}">可靠度${TRUST[r.level]}</span>`;
+}
+
 function renderDaily() {
   const { rows, now } = state.data;
   const top = dailyTotals(aggregatePeriods(rows.top, now));
   const base = new Map(dailyTotals(aggregatePeriods(rows.base, now)).map((d) => [d.date, d]));
   const max = Math.max(10, ...top.map((d) => d.snow), ...[...base.values()].map((d) => d.snow));
   const today = now.slice(0, 10);
+  const trust = dayTrust(top, base);
   const bar = (cls, v) => `<div class="bar ${cls}"><span>${v >= 0.5 ? Math.round(v) : ''}</span><i style="height:calc((100% - 22px) * ${(v / max).toFixed(3)})"></i></div>`;
   $('daily').innerHTML = top.map((d, idx) => {
     const b = base.get(d.date) || { snow: 0, rain: 0 };
@@ -536,6 +570,7 @@ function renderDaily() {
       <div class="bars">${bar('t', d.snow)}${bar('b', b.snow)}</div>
       <div class="d">${Number(d.date.slice(5, 7))}/${Number(d.date.slice(8, 10))}</div>
       <div class="w">${label}</div>
+      <div class="trust">${trustTag(trust.get(d.date))}</div>
       <div class="wet">${b.rain >= 1 ? `雨 ${Math.round(b.rain)}` : ''}</div>
     </div>`;
   }).join('') || '<p class="loading">沒有資料。</p>';

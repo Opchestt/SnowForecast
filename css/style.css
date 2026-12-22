@@ -230,6 +230,11 @@ h3 { font-size: 16px; margin-bottom: 6px; }
 .day .d { font-size: 14px; margin-top: 6px; font-weight: 600; }
 .day .w { font-size: 12.5px; color: var(--muted); }
 .day .wet { font-size: 12.5px; color: var(--rain); min-height: 18px; }
+.day .trust { min-height: 22px; margin-top: 3px; }
+.trust span { display: inline-block; font-size: 12px; line-height: 20px; padding: 0 4px; border-radius: 6px; white-space: nowrap; }
+.trust .high { background: light-dark(#d9f2e3, #12402a); color: light-dark(#0f6b3c, #8fe0b4); }
+.trust .mid { background: light-dark(#fdeecb, #46350c); color: light-dark(#7a5200, #f3cf7a); }
+.trust .low { background: light-dark(#fbe0da, #4c1f18); color: light-dark(#9c2f1a, #ffb3a3); }
 .day.we .d { color: var(--accent); }
 .day.partial .bars { opacity: .55; }
 
