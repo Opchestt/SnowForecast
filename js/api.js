@@ -92,7 +92,10 @@ export async function fetchForecast({ lat, lon, cc }, elevs) {
   return { snow, air: wind, upper, offset: snow[0].utc_offset_seconds };
 }
 
-/** When each model last started a run (Unix seconds), where Open-Meteo publishes it. */
+/**
+ * Each model's latest run, where Open-Meteo publishes it: { init, ready } in Unix
+ * seconds, the time the forecast starts from and the time Open-Meteo had it ready.
+ */
 export async function fetchRunTimes(models) {
   const out = {};
   await Promise.all(models.filter((m) => MODELS[m].run).map(async (m) => {
@@ -105,7 +108,8 @@ export async function fetchRunTimes(models) {
     try {
       const res = await fetch(url);
       if (!res.ok) return;
-      out[m] = (await res.json()).last_run_initialisation_time;
+      const meta = await res.json();
+      out[m] = { init: meta.last_run_initialisation_time, ready: meta.last_run_availability_time };
       cache.set(url, { t: Date.now(), data: out[m] });
     } catch {
       // optional information only

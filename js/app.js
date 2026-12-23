@@ -239,11 +239,11 @@ function renderControls() {
   renderNote();
 }
 
-/** A Unix time as "12/10 12時" in the resort's time zone. */
-function runLabel(unix) {
+/** A Unix time as "12/10 09:05" in the resort's time zone. */
+function clockLabel(unix) {
   const off = state.data?.offset ?? -new Date().getTimezoneOffset() * 60;
   const t = new Date((unix + off) * 1000).toISOString();
-  return `${Number(t.slice(5, 7))}/${Number(t.slice(8, 10))} ${Number(t.slice(11, 13))}時`;
+  return `${Number(t.slice(5, 7))}/${Number(t.slice(8, 10))} ${t.slice(11, 16)}`;
 }
 
 function renderPlan() {
@@ -612,8 +612,10 @@ function renderCompare() {
   const rowsHtml = table.map((tbl) => {
     const info = MODELS[tbl.m];
     const tot = totals(tbl);
-    const run = state.runs[tbl.m];
-    return `<tr><th class="m" scope="row">${esc(info.name)}<small>${info.res}${run ? `<br>${runLabel(run)} 起報` : ''}</small></th>
+    const run = state.runs[tbl.m] ?? {};
+    const times = [[run.init, '起報'], [run.ready, '更新']].filter(([t]) => t)
+      .map(([t, what]) => `<br>${clockLabel(t)} ${what}`).join('');
+    return `<tr><th class="m" scope="row">${esc(info.name)}<small>${info.res}${times}</small></th>
       ${days.map((d) => cell(tbl.top.get(d), tbl.base.get(d))).join('')}
       <td class="tot"><b>${cm(tot.t)}</b> <span>/ ${cm(tot.b)}</span>${tot.n < days.length ? `<br><span>（約 ${Math.max(1, tot.n)} 天）</span>` : ''}</td></tr>`;
   }).join('');
