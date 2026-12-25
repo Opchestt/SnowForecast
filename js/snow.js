@@ -363,6 +363,41 @@ export function modelDaily(hourly, model, mode, after) {
   return days;
 }
 
+/**
+ * Forecast snow (cm) on each of `dates`, for days that start `start` hours after 00:00 UTC
+ * (hourly times in Unix seconds). A day with any hour missing is null.
+ */
+export function snowByDay(hourly, models, mode, dates, start) {
+  const { snow } = blend(hourly, models, mode);
+  const at = new Map(hourly.time.map((t, i) => [t, snow[i]]));
+  return dates.map((date) => {
+    const t0 = Date.parse(`${date}T00:00Z`) / 1000 + start * 3600;
+    let sum = 0;
+    for (let h = 1; h <= 24; h++) {
+      const v = at.get(t0 + h * 3600);
+      if (v == null) return null;
+      sum += v;
+    }
+    return sum;
+  });
+}
+
+/** Forecast against observation over the days that have both: totals and mean absolute error. */
+export function scoreDays(observed, forecast) {
+  const out = { n: 0, obs: 0, fc: 0, mae: null };
+  let err = 0;
+  observed.forEach((o, i) => {
+    const f = forecast[i];
+    if (num(o) == null || num(f) == null) return;
+    out.n++;
+    out.obs += o;
+    out.fc += f;
+    err += Math.abs(f - o);
+  });
+  if (out.n) out.mae = err / out.n;
+  return out;
+}
+
 // ---- how far to trust one day's snowfall
 
 /**

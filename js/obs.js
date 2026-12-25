@@ -4,7 +4,9 @@
 //   Canada – Environment and Climate Change Canada climate stations (daily, 1–2 days late)
 // Every provider returns the same shape for the page to draw:
 //   { st: {name, en, alt, km}, metrics: [{value, label, signed?}], barLabel,
-//     days: [{date, v, depth}], time, link }
+//     days: [{date, v, depth}], dayStart, time, link }
+// dayStart: when an observation day begins, in hours after 00:00 UTC of its date, so a
+// forecast can be added up over the same 24 hours.
 import { addDays } from './snow.js';
 
 const IN_CM = 2.54;
@@ -95,7 +97,7 @@ export const SOURCES = {
   },
   snotel: {
     title: '附近的 USDA SNOTEL 自動雪量站',
-    note: 'SNOTEL 量的是積雪深度，不直接量降雪，所以「積雪增加」是從深度變化估出來的：下雪後積雪會被壓實，實際降雪通常比這個數字多一些。站點多在山腰的林間空地，很接近滑雪區的狀況。',
+    note: 'SNOTEL 量的是積雪深度，不直接量降雪，所以「積雪增加」是從深度變化估出來的：下雪後積雪會被壓實，實際降雪通常比這個數字多一些，預報也常會比它高。每天是從太平洋標準時間 0 時算起。站點多在山腰的林間空地，很接近滑雪區的狀況。',
     credit: 'USDA NRCS SNOTEL',
   },
   eccc: {
@@ -198,6 +200,7 @@ async function jma(r, e) {
       ],
       barLabel: '每日降雪',
       days: d.days.map((x) => ({ date: x.date, v: x.snow, depth: x.depth })),
+      dayStart: -9, // 00–24 JST
       time: d.time ? `觀測時間 ${d.time}（日本時間）` : '',
       link: `${JMA}/#amdno=${st.code}`,
     };
@@ -225,7 +228,7 @@ async function snotelSeries(triplets, duration, begin, end) {
 }
 
 /**
- * From hourly depths (station local time, "YYYY-MM-DD HH:MM"): depth now, the
+ * From hourly depths (Pacific Standard Time, "YYYY-MM-DD HH:MM"): depth now, the
  * change over 24 h, and the snow gained on each of the `days` days before today.
  */
 export function snotelSummary(hourly, days = 7) {
@@ -281,7 +284,8 @@ async function snotel(r, e) {
       ],
       barLabel: '每日積雪增加（估計）',
       days: sum.days,
-      time: `觀測時間 ${md(sum.time)} ${sum.time.slice(11)}（當地標準時間）`,
+      dayStart: 8, // every SNOTEL site reports in PST, whatever its own time zone
+      time: `觀測時間 ${md(sum.time)} ${sum.time.slice(11)}（太平洋標準時間）`,
       link: `https://wcc.sc.egov.usda.gov/nwcc/site?sitenum=${st.code.split(':')[0]}`,
     };
   }))));
@@ -316,6 +320,14 @@ export function ecccSummary(records, days = 7) {
     ? rows.reduce((a, x) => a + (x.snow ?? 0), 0)
     : sumGains(rows.map((x) => x.sog));
   return { lastDate, lastSog, list, season, measuresSnow, lastDay: list[list.length - 1] };
+}
+
+/**
+ * Canadian climate days run from about 8 am local time. Snowfall is what fell from that
+ * morning on; a depth is read that morning, so its gain belongs to the 24 hours before.
+ */
+export function ecccDayStart(lon, measuresSnow) {
+  return 8 - Math.round(lon / 15) - (measuresSnow ? 0 : 24);
 }
 
 async function eccc(r, e) {
@@ -354,6 +366,7 @@ async function eccc(r, e) {
       ],
       barLabel: s.measuresSnow ? '每日降雪' : '每日積雪增加（估計）',
       days: s.list,
+      dayStart: ecccDayStart(st.lon, s.measuresSnow),
       time: `資料到 ${md(s.lastDate)}`,
       link: `https://climate.weather.gc.ca/climate_data/daily_data_e.html?timeframe=2&StationID=${st.stnId}`,
     };

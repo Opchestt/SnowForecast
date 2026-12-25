@@ -1,9 +1,9 @@
 import {
-  MODELS, modelsFor, fetchForecast, fetchRunTimes, COMPARE_DAYS,
+  MODELS, modelsFor, fetchForecast, fetchPastForecast, fetchRunTimes, COMPARE_DAYS,
 } from './api.js';
 import {
   SLR_MODES, SLOTS, blend, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
-  addHours, addDays, reliability,
+  addHours, addDays, reliability, snowByDay, scoreDays,
 } from './snow.js';
 import {
   loadResorts, allResorts, findById, findByName, search, displayName, regionLabel, DEFAULT_ID,
@@ -49,6 +49,7 @@ const state = {
   fc: null,
   data: null,
   req: 0,
+  obs: null, // { cards, past }: observed days, and what was forecast for them a day ahead
   obsReq: 0,
   open: { favs: true, rank: false, ...store.get('open', {}) }, // which parts of the bar are expanded
   rankReg: store.get('rankReg', null),
@@ -68,6 +69,7 @@ const ICON_LABEL = {
 
 const dirName = (d) => (d == null ? '' : DIRS[Math.round(d / 45) % 8]);
 const weekday = (date) => new Date(`${date}T12:00:00Z`).getUTCDay();
+const md = (date) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 const dayLabel = (date) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}（${WEEK[weekday(date)]}）`;
 const timeLabel = (t) => `${Number(t.slice(5, 7))}/${Number(t.slice(8, 10))} ${t.slice(11, 16)}`;
 const cm = (v) => (v == null ? '—' : v > 0 && v < 0.5 ? '<1' : String(Math.round(v)));
@@ -135,29 +137,59 @@ async function loadObs({ quiet = false } = {}) {
   const r = state.resort;
   const sec = $('obs-sec');
   const src = SOURCES[providerFor(r)];
+  const my = ++state.obsReq;
   if (!src) {
     sec.hidden = true;
+    state.obs = null;
     return;
   }
   sec.hidden = false;
   $('obs-title').textContent = `${src.title}・前 7 天`;
   $('obs-note').textContent = src.note;
-  const my = ++state.obsReq;
-  if (!quiet) $('obs').innerHTML = '<p class="loading">載入觀測資料中…</p>';
+  if (!quiet) {
+    state.obs = null;
+    $('obs').innerHTML = '<p class="loading">載入觀測資料中…</p>';
+    $('obs-fc-note').hidden = true;
+  }
   const e = elevs(r);
   try {
-    const cards = await observe(r, e);
+    const cards = await observe(r, e) ?? [];
     if (my !== state.obsReq) return;
-    $('obs').innerHTML = cards?.length
-      ? cards.map((c) => obsCard(c, e)).join('')
-      : '<p class="loading">40 km 內沒有找到有積雪資料的觀測站。</p>';
+    const obs = { cards, past: null };
+    if (!quiet) {
+      state.obs = obs;
+      renderObs();
+    }
+    obs.past = await pastForecasts(cards).catch(() => null); // an extra: the observations stand without it
+    if (my !== state.obsReq) return;
+    state.obs = obs;
+    renderObs();
   } catch (err) {
     if (my !== state.obsReq || quiet) return;
     $('obs').innerHTML = `<p class="fail">觀測資料暫時無法取得：${esc(err.message)}</p>`;
   }
 }
 
-function obsCard(c, e) {
+/** For each card, the hourly forecast issued about a day ahead at that station (or null). */
+async function pastForecasts(cards) {
+  const ok = cards.filter((c) => c.days?.length);
+  if (!ok.length) return null;
+  const dates = ok.flatMap((c) => c.days.map((d) => d.date)).sort();
+  const locs = await fetchPastForecast(ok.map((c) => c.st), state.models, addDays(dates[0], -1), addDays(dates[dates.length - 1], 1));
+  return cards.map((c) => locs[ok.indexOf(c)] ?? null);
+}
+
+function renderObs() {
+  if (!state.obs) return;
+  const { cards, past } = state.obs;
+  const e = elevs(state.resort);
+  $('obs').innerHTML = cards.length
+    ? cards.map((c, i) => obsCard(c, e, past?.[i])).join('')
+    : '<p class="loading">40 km 內沒有找到有積雪資料的觀測站。</p>';
+  $('obs-fc-note').hidden = !past;
+}
+
+function obsCard(c, e, past) {
   const { st } = c;
   let rel;
   if (st.alt < e.base - 30) rel = `比山腳低 ${e.base - st.alt} m`;
@@ -166,12 +198,25 @@ function obsCard(c, e) {
   const head = `<header><h3>${esc(st.name)}${st.en ? ` <small>${esc(st.en)}</small>` : ''}</h3><p>標高 ${st.alt} m・距離 ${st.km.toFixed(1)} km・${rel}</p></header>`;
   if (c.err) return `<article class="ocard">${head}<p class="fail">讀取失敗：${esc(c.err.message)}</p></article>`;
   const n = (v, signed) => (v == null ? '—' : `${signed && Math.round(v) > 0 ? '+' : ''}${Math.round(v)}`);
-  const max = Math.max(10, ...c.days.map((x) => x.v ?? 0));
-  const bars = c.days.map((x) => `<div class="ob" title="${dayLabel(x.date)}：${esc(c.barLabel)} ${n(x.v)} cm${x.depth != null ? `，當天結束時積雪 ${n(x.depth)} cm` : ''}"><span>${x.v != null && Math.round(x.v) > 0 ? n(x.v) : ''}</span><i style="height:calc((100% - 44px) * ${((x.v ?? 0) / max).toFixed(3)})"></i><em>${Number(x.date.slice(5, 7))}/${Number(x.date.slice(8, 10))}</em></div>`).join('');
+  const fc = past ? snowByDay(past, state.models, state.mode, c.days.map((x) => x.date), c.dayStart) : [];
+  const score = scoreDays(c.days.map((x) => x.v), fc);
+  const max = Math.max(10, ...c.days.map((x) => x.v ?? 0), ...fc.map((v) => v ?? 0));
+  // "–" marks a day without data, so it can't be read as 0 cm
+  const bar = (v, cls) => `<div class="${cls}"><span>${v == null ? '–' : Math.round(v) > 0 ? n(v) : ''}</span>${v > 0.05 ? `<i style="height:calc((100% - 18px) * ${(v / max).toFixed(3)})"></i>` : ''}</div>`;
+  const bars = c.days.map((x, i) => {
+    const tip = [`${dayLabel(x.date)}：${c.barLabel} ${n(x.v)} cm`,
+      past && `前一天的預報 ${n(fc[i])} cm`,
+      x.depth != null && `當天結束時積雪 ${n(x.depth)} cm`].filter(Boolean).join('，');
+    return `<div class="ob" title="${esc(tip)}"><div class="pair">${bar(x.v, 'got')}${past ? bar(fc[i], 'fc') : ''}</div><em>${md(x.date)}</em></div>`;
+  }).join('');
+  const verdict = score.n >= 3
+    ? `<p class="oerr">這 ${score.n} 天${c.barLabel.replace(/^每日|（估計）$/g, '')}共 <b>${n(score.obs)}</b> cm，前一天的預報共 <b>${n(score.fc)}</b> cm；平均每天差 <b>${score.mae.toFixed(1)}</b> cm。</p>`
+    : '';
   return `<article class="ocard">${head}
     <div class="onow">${c.metrics.map((m) => `<div><b>${n(m.value, m.signed)}</b><small>cm</small><span>${esc(m.label)}</span></div>`).join('')}</div>
-    <p class="olbl">${esc(c.barLabel)}</p>
+    <p class="olbl">${esc(c.barLabel)}${past ? '<span class="key"><i class="got"></i>實測<i class="fc"></i>前一天的預報</span>' : ''}</p>
     <div class="obars">${bars}</div>
+    ${verdict}
     <p class="osrc">${c.time ? `${esc(c.time)}・` : ''}<a href="${esc(c.link)}" target="_blank" rel="noopener">查看原始資料</a></p>
   </article>`;
 }
@@ -730,6 +775,7 @@ function bind() {
       compute();
       renderForecast();
     }
+    renderObs();
     renderRank();
   });
 

@@ -352,10 +352,20 @@ table.cmp { border-collapse: collapse; font-size: 14px; min-width: 100%; }
 .onow b { font: 700 36px/1 var(--num); }
 .onow small { font: 600 15px var(--num); color: var(--muted); margin-left: 2px; }
 .onow span { display: block; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
-.obars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; height: 124px; }
-.ob { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; }
-.ob span { font: 600 14px var(--num); min-height: 18px; }
-.ob i { display: block; width: 70%; max-width: 26px; background: var(--s4); border-radius: 3px 3px 0 0; }
-.ob em { font-style: normal; font-size: 12px; color: var(--muted); margin: 4px 0 2px; white-space: nowrap; }
+.obars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); height: 124px; }
+.ob { display: flex; flex-direction: column; height: 100%; }
+.pair { flex: 1; min-height: 0; display: flex; justify-content: center; gap: 2px; border-bottom: 1px solid var(--line); }
+.pair > div { flex: 0 1 26px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.ob span { font: 600 14px/18px var(--num); white-space: nowrap; }
+.ob i { display: block; width: 100%; border-radius: 3px 3px 0 0; }
+.obs .got i, .key .got { background: var(--s4); }
+.obs .fc i, .key .fc { border: 1.5px solid var(--muted); background: var(--bg2); }
+.obs .fc i { border-bottom: 0; }
+.obs .fc span { color: var(--muted); }
+.key { margin-left: 10px; white-space: nowrap; }
+.key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 8px; vertical-align: -1px; }
+.oerr { margin: 10px 0 0; font-size: 14px; }
+.oerr b { font: 700 17px/1 var(--num); }
+.ob em { font-style: normal; font-size: 12px; color: var(--muted); margin: 4px 0 2px; white-space: nowrap; text-align: center; }
 .osrc { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
 .olbl { margin: 0 0 4px; font-size: 12.5px; color: var(--muted); }

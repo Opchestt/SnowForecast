@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseStations, nearestStations, parseLatest, latestHourly, distanceKm, stationSnow,
-  median3, sumGains, seasonStart, snotelSummary, ecccSummary, providerFor,
+  median3, sumGains, seasonStart, snotelSummary, ecccSummary, ecccDayStart, providerFor,
 } from '../js/obs.js';
 
 const TABLE = {
@@ -125,4 +125,10 @@ test('ECCC daily records: snowfall where measured, else depth gains', () => {
   assert.equal(depthOnly.measuresSnow, false);
   assert.deepEqual(depthOnly.list.map((x) => x.v), [2, 8]);
   assert.equal(ecccSummary([{ LOCAL_DATE: '2026-12-01 00:00:00', SNOW_ON_GROUND: null, TOTAL_SNOW: null }]), null);
+});
+
+test('Canadian climate day: from 8 am local time; a depth gain belongs to the day before', () => {
+  assert.equal(ecccDayStart(-122.9, true), 16); // Whistler: 08:00 PST
+  assert.equal(ecccDayStart(-74.6, true), 13); // Tremblant: 08:00 EST
+  assert.equal(ecccDayStart(-122.9, false), -8);
 });

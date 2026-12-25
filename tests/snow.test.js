@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   wetBulb, snowFraction, slr, splitPrecip, freezingLevel, freezingLevelFromSurface, windAt,
   periodOf, addHours, addDays, localNow, blend, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, stitch,
-  sameStory, reliability,
+  sameStory, reliability, snowByDay, scoreDays,
 } from '../js/snow.js';
 import { norm, search, loadResorts } from '../js/resorts.js';
 
@@ -222,4 +222,26 @@ test('search understands Chinese, Japanese and English names', async () => {
   assert.match(first('留壽都滑雪場'), /Rusutsu/);
   assert.match(first('whistler'), /Whistler/);
   assert.equal(norm('ニセコ・ユナイテッド'), norm('にせこユナイテッド'));
+});
+
+test('snowByDay: adds up the 24 hours of each observation day, null when any is missing', () => {
+  const t0 = Date.parse('2026-12-09T00:00Z') / 1000;
+  const time = Array.from({ length: 72 }, (_, i) => t0 + i * 3600);
+  // 1 mm of cold snow in the hour ending 15:00 UTC on the 9th and in each of the next 24
+  const p = time.map((t) => (t >= t0 + 15 * 3600 && t <= t0 + 39 * 3600 ? 1 : 0));
+  const h = { time, temperature_2m: time.map(() => -5), relative_humidity_2m: time.map(() => 95), precipitation: p };
+  // JST days: the 10th runs from 15:00 UTC on the 9th, so the first of those hours is the 9th's
+  const s = snowByDay(h, [null], 'r10', ['2026-12-09', '2026-12-10', '2026-12-11'], -9);
+  assert.equal(s[0], null); // starts before the data does
+  near(s[1], 24, 1e-9);
+  near(s[2], 0, 1e-9);
+  h.precipitation[30] = null;
+  assert.equal(snowByDay(h, [null], 'r10', ['2026-12-10'], -9)[0], null);
+});
+
+test('scoreDays: totals and mean error over the days with both numbers', () => {
+  const s = scoreDays([10, null, 0, 4], [6, 5, 1, null]);
+  assert.deepEqual(s, { n: 2, obs: 10, fc: 7, mae: 2.5 });
+  assert.equal(scoreDays([null], [3]).mae, null);
+  assert.equal(scoreDays([1, 2], []).n, 0);
 });

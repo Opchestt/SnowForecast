@@ -2,6 +2,7 @@
 import { LEVELS, stitch } from './snow.js';
 
 const BASE = 'https://api.open-meteo.com/v1/forecast';
+const PAST = 'https://previous-runs-api.open-meteo.com/v1/forecast'; // what earlier runs said
 
 // run: the name under which Open-Meteo publishes the model's latest run time, if it does.
 export const MODELS = {
@@ -40,8 +41,8 @@ const UPPER = LEVELS.flatMap((l) => [`temperature_${l}hPa`, `geopotential_height
 const cache = new Map();
 const TTL = 20 * 60 * 1000;
 
-export async function getJSON(params) {
-  const url = `${BASE}?${new URLSearchParams(params)}`;
+export async function getJSON(params, base = BASE) {
+  const url = `${base}?${new URLSearchParams(params)}`;
   const hit = cache.get(url);
   if (hit && Date.now() - hit.t < TTL) return hit.data;
   const res = await fetch(url);
@@ -90,6 +91,26 @@ export async function fetchForecast({ lat, lon, cc }, elevs) {
     chain([...new Set(air.map((p) => p.upper))], UPPER, 'temperature_850hPa'),
   ]);
   return { snow, air: wind, upper, offset: snow[0].utc_offset_seconds };
+}
+
+/**
+ * What the models forecast about a day ahead, at each of `points` ({ lat, lon, alt }), for
+ * the UTC dates from..to: one hourly block per point, times in Unix seconds.
+ */
+export async function fetchPastForecast(points, models, from, to) {
+  const data = await getJSON({
+    latitude: points.map((p) => p.lat.toFixed(4)).join(','),
+    longitude: points.map((p) => p.lon.toFixed(4)).join(','),
+    elevation: points.map((p) => p.alt).join(','),
+    hourly: SNOW.map((v) => `${v}_previous_day1`).join(','),
+    models: models.join(','),
+    start_date: from,
+    end_date: to,
+    timeformat: 'unixtime',
+  }, PAST);
+  return [data].flat().map((loc) => Object.fromEntries(
+    Object.entries(loc.hourly).map(([k, v]) => [k.replace('_previous_day1', ''), v]),
+  ));
 }
 
 /**
