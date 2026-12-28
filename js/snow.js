@@ -400,6 +400,8 @@ export function scoreDays(observed, forecast) {
 
 // ---- how far to trust one day's snowfall
 
+const SNOW_DAY = 3; // cm: from here on a day counts as a snow day
+
 /**
  * Do two amounts (cm) tell the same story? Either they are within 1.5 cm, or both are
  * snow days (3 cm or more) or neither is, and they differ by no more than 3 cm or a
@@ -407,18 +409,24 @@ export function scoreDays(observed, forecast) {
  */
 export function sameStory(a, b) {
   const gap = Math.abs(a - b);
-  return gap <= 1.5 || ((a >= 3) === (b >= 3) && gap <= Math.max(3, 0.5 * Math.max(a, b)));
+  return gap <= 1.5 || ((a >= SNOW_DAY) === (b >= SNOW_DAY) && gap <= Math.max(3, 0.5 * Math.max(a, b)));
 }
 
 /**
  * Reliability of one day: { level: 'high' | 'mid' | 'low', agree, n }, or null when
  * there are too few models to tell. It is the share of the models telling the same
  * story as their average, at both the summit and the base.
+ * From the 8th day on, models agreeing on snow say little about how much will fall, but
+ * models agreeing on (almost) none are usually right: those days are 'mid', the rest
+ * 'low', and `agree` is null. Checked against stations too: see README.
  * ours: { top, base } cm; models: [{ top, base }] cm; lead: days ahead (0 = today).
  */
 export function reliability(ours, models, lead) {
   const n = models.length;
-  if (lead >= 7) return { level: 'low', agree: null, n };
+  if (lead >= 7) {
+    const dry = n >= 2 && models.every((m) => m.top < SNOW_DAY && m.base < SNOW_DAY);
+    return { level: dry ? 'mid' : 'low', agree: null, n };
+  }
   if (n < 3) return null;
   const agree = models.filter((m) => sameStory(ours.top, m.top) && sameStory(ours.base, m.base)).length;
   const share = agree / n;

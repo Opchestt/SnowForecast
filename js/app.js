@@ -562,7 +562,10 @@ function dayTrust(top, base) {
 
 function trustTag(r) {
   if (!r) return '';
-  const why = r.agree == null ? '一週以後的預報變動很大' : `${r.n} 個模型中，${r.agree} 個和這個平均值接近`;
+  let why = `${r.n} 個模型中，${r.agree} 個和這個平均值接近`;
+  if (r.agree == null) { // beyond a week
+    why = r.level === 'mid' ? `${r.n} 個模型都說不到 3 cm` : '一週以後的雪量變動很大，模型意見一致也常不準';
+  }
   return `<span class="${r.level}" title="${why}">可靠度${TRUST[r.level]}</span>`;
 }
 

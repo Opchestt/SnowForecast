@@ -205,7 +205,19 @@ test('reliability follows the share of the models that agree with their average'
   // a dry day that every model calls dry
   assert.equal(reliability({ top: 0, base: 0 }, day(0, 0, 1, 0, 0), 2).level, 'high');
   assert.equal(reliability(ours, day(10, 10), 1), null); // too few models to tell
-  assert.equal(reliability(ours, day(10, 10, 10, 10), 7).level, 'low'); // beyond a week
+});
+
+test('reliability beyond a week: only agreement on a dry day counts', () => {
+  const day = (...v) => v.map((x) => ({ top: x, base: x }));
+  const at = (models, lead = 7) => reliability({ top: 1, base: 1 }, models, lead).level;
+  assert.equal(at(day(10, 10, 10, 10)), 'low');
+  assert.deepEqual(reliability({ top: 1, base: 1 }, day(0, 2.9, 0), 7), { level: 'mid', agree: null, n: 3 });
+  assert.equal(at(day(0, 1), 12), 'mid'); // two models are left by then
+  assert.equal(at(day(0, 3, 0)), 'low'); // one of them brings snow
+  assert.equal(at([{ top: 4, base: 0 }, { top: 0, base: 0 }]), 'low'); // even if only at the summit
+  assert.equal(at(day(0), 14), 'low'); // one model is no agreement
+  assert.equal(at([], 14), 'low');
+  assert.equal(at(day(0, 0, 0), 6), 'high'); // within the week nothing changes
 });
 
 test('search understands Chinese, Japanese and English names', async () => {
