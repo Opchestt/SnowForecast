@@ -567,7 +567,7 @@ function trustTag(r) {
 }
 
 function renderDaily() {
-  const { rows, now } = state.data;
+  const { rows, now, end } = state.data;
   const top = dailyTotals(aggregatePeriods(rows.top, now));
   if (top.length > 1 && top.at(-1).slots < SLOTS.length) top.pop(); // the forecast ends during that day
   const base = new Map(dailyTotals(aggregatePeriods(rows.base, now)).map((d) => [d.date, d]));
@@ -578,7 +578,9 @@ function renderDaily() {
   $('daily').innerHTML = top.map((d, idx) => {
     const b = base.get(d.date) || { snow: 0, rain: 0 };
     const wd = weekday(d.date);
-    const cls = ['day', wd === 0 || wd === 6 ? 'we' : '', d.missing ? 'partial' : '', idx >= 7 ? 'far' : ''].filter(Boolean).join(' ');
+    const cls = wd === 0 || wd === 6 ? 'day we' : 'day';
+    // The last day can stop short: say so when enough of it is missing to matter.
+    const cut = idx === top.length - 1 && d.missing > 3 ? `<div class="cut">只到 ${Number(end.slice(11, 13))}時</div>` : '';
     const label = d.date === today ? '今天' : d.date === addDays(today, 1) ? '明天' : `週${WEEK[wd]}`;
     return `<div class="${cls}" title="${dayLabel(d.date)} 山頂 ${cm(d.snow)} cm、山腳 ${cm(b.snow)} cm${d.missing ? '（只有部分時段資料）' : ''}">
       <div class="bars">${bar('t', d.snow)}${bar('b', b.snow)}</div>
@@ -586,6 +588,7 @@ function renderDaily() {
       <div class="w">${label}</div>
       <div class="trust">${trustTag(trust.get(d.date))}</div>
       <div class="wet">${b.rain >= 1 ? `雨 ${Math.round(b.rain)}` : ''}</div>
+      ${cut}
     </div>`;
   }).join('') || '<p class="loading">沒有資料。</p>';
 }
