@@ -2,7 +2,7 @@ import {
   MODELS, modelsFor, fetchForecast, fetchPastForecast, fetchRunTimes, COMPARE_DAYS,
 } from './api.js';
 import {
-  SLR_MODES, SLOTS, blend, buildRows, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
+  SLR_MODES, SLOTS, blend, buildRows, next24Hours, nextNight, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
   addHours, addDays, reliability, snowByDay, scoreDays,
 } from './snow.js';
 import {
@@ -228,6 +228,8 @@ function showLoading(e) {
   renderNote();
   $('board').innerHTML = ['top', 'base'].map((k) => `<article class="card skeleton"><h3>${ROLE[k]} <span>${e[k]} m</span></h3><div class="big"><b>–</b><small>cm</small></div><p class="big-lbl">載入預報中…</p></article>`).join('');
   $('powder').hidden = true;
+  $('hourly-sec').hidden = true;
+  $('hourly').scrollLeft = 0;
   $('daily').innerHTML = '<p class="loading">載入中…</p>';
   $('detail').innerHTML = '<p class="loading" style="padding:20px">載入中…</p>';
   $('compare').innerHTML = '<p class="loading">載入各模型資料中…</p>';
@@ -483,6 +485,7 @@ function renderFail(err) {
     ? '今天的免費查詢次數用完了（Open-Meteo 每個 IP 每日上限），請稍後或明天再試。'
     : `無法取得預報：${err.message}`;
   $('board').innerHTML = `<div class="fail" style="grid-column:1/-1">${esc(msg)}<br><button type="button" id="retry">重試</button></div>`;
+  $('hourly-sec').hidden = true;
   $('daily').innerHTML = '';
   $('detail').innerHTML = '';
   $('compare').innerHTML = '';
@@ -495,6 +498,7 @@ function renderForecast() {
   renderBoard();
   renderDaily();
   renderTabs();
+  renderHourly();
   renderDetail();
   renderCompare();
 }
@@ -598,7 +602,67 @@ function renderDaily() {
 
 function renderTabs() {
   const e = elevs(state.resort);
-  $('tabs').innerHTML = ['top', 'mid', 'base'].map((k) => `<button type="button" role="tab" data-tab="${k}" aria-selected="${k === state.tab}">${ROLE[k]} ${e[k]} m</button>`).join('');
+  const buttons = (hourly) => Object.keys(ROLE).map((k) => {
+    const attrs = hourly ? 'aria-pressed' : 'role="tab" aria-selected';
+    return `<button type="button" data-tab="${k}" ${attrs}="${k === state.tab}">${ROLE[k]} ${e[k]} m</button>`;
+  }).join('');
+  $('tabs').innerHTML = buttons(false);
+  $('hourly-tabs').innerHTML = buttons(true);
+}
+
+const weatherSymbol = (icon) => icon
+  ? `<svg role="img" aria-label="${ICON_LABEL[icon]}"><use href="#i-${icon}"/></svg>` : '—';
+
+function windCell(ws, wd) {
+  if (ws == null) return '—';
+  const arrow = wd == null ? '' : `<svg style="transform:rotate(${Math.round(wd)}deg)" aria-hidden="true"><use href="#i-arrow"/></svg>`;
+  return `<span class="wind${ws >= 15 ? ' hi' : ''}">${arrow}${Math.round(ws)}</span>`;
+}
+
+// Each cell draws half the segment to its neighbours. A gap breaks the line.
+function temperaturePlot(hours) {
+  const temps = hours.map((r) => r.t).filter(Number.isFinite);
+  if (!temps.length) return () => '—';
+  const high = Math.max(...temps);
+  const low = Math.min(...temps);
+  const y = (t) => 18 + 28 * ((high + low) / 2 - t) / Math.max(2, high - low);
+  return ({ t }, i) => {
+    if (t == null) return '—';
+    const segment = (other, x) => other == null ? '' : `<line x1="26" y1="${y(t)}" x2="${x}" y2="${(y(t) + y(other)) / 2}"/>`;
+    return `<svg viewBox="0 0 52 36" preserveAspectRatio="none" aria-hidden="true">
+      ${segment(hours[i - 1]?.t, 0)}${segment(hours[i + 1]?.t, 52)}
+      <circle cx="26" cy="${y(t)}" r="3"/></svg>
+      <span class="tp ${t < 0 ? 'c' : t > 0 ? 'w' : ''}">${Math.round(t)}</span>`;
+  };
+}
+
+function renderHourly() {
+  const { rows, now } = state.data;
+  const hours = next24Hours(rows[state.tab], now);
+  const peak = Math.max(1, ...hours.map((r) => r.snow ?? 0));
+  const amount = (v) => v == null ? '—' : v === 0 ? '0' : v < 0.1 ? '&lt;0.1' : v.toFixed(1);
+  const total = (rr) => rr.some((r) => r.snow == null) ? '—' : amount(rr.reduce((s, r) => s + r.snow, 0));
+  const night = nextNight(hours);
+  const start = addHours(night[0].time, -1);
+  $('hourly-summary').innerHTML = `<span>24 小時新雪 <b>${total(hours)} cm</b></span>
+    <span>夜間 ${timeLabel(start)}–06:00 <b>${total(night)} cm</b></span>`;
+  const row = (label, cls, cell) => `<tr><th class="rl" scope="row">${label}</th>${hours.map((r, i) =>
+    `<td class="${cls}">${cell(r, i)}</td>`).join('')}</tr>`;
+  const rounded = (v) => v == null ? '—' : Math.round(v);
+  $('hourly').innerHTML = `<table class="det" aria-label="${ROLE[state.tab]}未來 24 小時">
+    <thead><tr><th class="rl">當地時間</th>${hours.map((r) =>
+      `<th scope="col" class="${r.night ? 'night' : ''}"><small>${md(r.time)}</small>${r.time.slice(11)}</th>`).join('')}</tr></thead>
+    <tbody>
+      ${row('天氣', 'ic', (r) => weatherSymbol(r.icon))}
+      ${row('新雪 cm', 'sn', (r) => `${amount(r.snow)}<div class="snow-plot"><i style="height:${100 * (r.snow ?? 0) / peak}%"></i></div>`)}
+      ${row('氣溫 °C', 'trend', temperaturePlot(hours))}
+      ${row('降雨 mm', 'rn', (r) => amount(r.rain))}
+      ${row('風 m/s', '', (r) => windCell(r.ws, r.wd))}
+      ${row('雲量 %', 'cc', (r) => rounded(r.cloud))}
+      ${row('凍結高度 m', 'fl', (r) => r.fl == null ? '—' : Math.round(r.fl / 50) * 50)}
+      ${row('模型數', 'src', (r) => r.n || '—')}
+    </tbody></table>`;
+  $('hourly-sec').hidden = false;
 }
 
 function renderDetail() {
@@ -625,12 +689,12 @@ function renderDetail() {
     </thead>
     <tbody>
       ${row('模型數', (p, i) => td(p, i, 'src', String(p.models), `${p.models} 個模型的平均`))}
-      ${row('天氣', (p, i) => td(p, i, 'ic', `<svg role="img" aria-label="${ICON_LABEL[p.icon]}"><use href="#i-${p.icon}"/></svg>`, ICON_LABEL[p.icon]))}
+      ${row('天氣', (p, i) => td(p, i, 'ic', weatherSymbol(p.icon), ICON_LABEL[p.icon]))}
       ${row('新雪 cm', (p, i) => td(p, i, `sn ${snowLevel(p.snow)}`, snowCell(p.snow), p.missing ? `只有 ${p.n} 小時資料` : ''))}
       ${row('降雨 mm', (p, i) => td(p, i, 'rn', p.rain >= 0.3 ? (p.rain < 1 ? '<1' : Math.round(p.rain)) : ''))}
       ${row('最高 °C', (p, i) => td(p, i, '', temp(p.tMax)))}
       ${row('最低 °C', (p, i) => td(p, i, '', temp(p.tMin)))}
-      ${row('風 m/s', (p, i) => td(p, i, '', p.wsMax == null ? '' : `<span class="wind${p.wsMax >= 15 ? ' hi' : ''}">${p.wd == null ? '' : `<svg style="transform:rotate(${Math.round(p.wd)}deg)" aria-hidden="true"><use href="#i-arrow"/></svg>`}${Math.round(p.wsMax)}</span>`,
+      ${row('風 m/s', (p, i) => td(p, i, '', p.wsMax == null ? '' : windCell(p.wsMax, p.wd),
     `${dirName(p.wd)}風 ${Math.round(p.wsMax)} m/s${p.gustMax ? `，陣風 ${Math.round(p.gustMax)} m/s` : ''}`))}
       ${row('凍結高度 m', (p, i) => td(p, i, 'fl', p.fl == null ? '' : String(Math.round(p.fl / 50) * 50)))}
       ${row('雲量 %', (p, i) => td(p, i, 'cc', p.cloud == null ? '' : String(Math.round(p.cloud))))}
@@ -808,14 +872,19 @@ function bind() {
     e.preventDefault();
     pickResort(a.getAttribute('href').slice(3));
   });
-  $('tabs').addEventListener('click', (e) => {
-    const b = e.target.closest('button[data-tab]');
-    if (!b) return;
-    state.tab = b.dataset.tab;
-    store.set('tab', state.tab);
-    renderTabs();
-    if (state.data) renderDetail();
-  });
+  for (const id of ['tabs', 'hourly-tabs']) {
+    $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-tab]');
+      if (!b || !state.data) return;
+      state.tab = b.dataset.tab;
+      store.set('tab', state.tab);
+      for (const btn of document.querySelectorAll('.tabs [data-tab]')) {
+        btn.setAttribute(btn.hasAttribute('aria-pressed') ? 'aria-pressed' : 'aria-selected', String(btn.dataset.tab === state.tab));
+      }
+      renderHourly();
+      renderDetail();
+    });
+  }
 
   $('edit-elev').addEventListener('click', () => {
     const f = $('elev-form');

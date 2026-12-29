@@ -243,6 +243,27 @@ export function buildRows({ snow: mix, air, upper, elev, role, baseElev, baseTem
   });
 }
 
+/** Keep all 24 local hour endings, including gaps, aligned with the board's window. */
+export function next24Hours(rows, now) {
+  const byTime = new Map(rows.map((r) => [r.time, r]));
+  return Array.from({ length: 24 }, (_, i) => {
+    const time = addHours(now, i + 1);
+    const r = byTime.get(time) ?? { time, snow: null, rain: null, t: null };
+    const night = periodOf(time).slot === 2;
+    const icon = r.snow == null || r.rain == null ? null
+      : weatherIcon(r.snow, r.rain, r.cloud, night);
+    return { ...r, night, icon };
+  });
+}
+
+/** Only the current or upcoming night, ending at 06:00 local time. */
+export function nextNight(hours) {
+  const start = hours.findIndex((r) => r.night);
+  if (start < 0) return [];
+  const end = hours.findIndex((r, i) => i > start && !r.night);
+  return hours.slice(start, end < 0 ? hours.length : end);
+}
+
 function emptyPeriod(date, slot) {
   return {
     date, slot, n: 0, missing: 0, snow: 0, rain: 0, precip: 0, tMin: null, tMax: null,
@@ -300,12 +321,16 @@ export function aggregatePeriods(rows, after = null) {
 
 export function periodIcon(a) {
   const cloud = a.cloudN ? a.cloudSum / a.cloudN : 50;
-  const night = a.slot === 2;
-  if (a.snow >= 0.3 && a.rain >= 0.3) return 'sleet';
-  if (a.snow >= 5) return 'snow-heavy';
-  if (a.snow >= 0.3) return 'snow';
-  if (a.rain >= 5) return 'rain-heavy';
-  if (a.rain >= 0.3) return 'rain';
+  return weatherIcon(a.snow, a.rain, cloud, a.slot === 2);
+}
+
+function weatherIcon(snow, rain, cloud, night) {
+  if (snow >= 0.3 && rain >= 0.3) return 'sleet';
+  if (snow >= 5) return 'snow-heavy';
+  if (snow >= 0.3) return 'snow';
+  if (rain >= 5) return 'rain-heavy';
+  if (rain >= 0.3) return 'rain';
+  if (cloud == null) return null;
   if (cloud < 25) return night ? 'clear-night' : 'clear';
   if (cloud < 70) return night ? 'partly-night' : 'partly';
   return 'cloud';

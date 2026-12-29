@@ -238,10 +238,31 @@ h3 { font-size: 16px; margin-bottom: 6px; }
 .day.we .d { color: var(--accent); }
 .day .cut { font-size: 12px; color: var(--muted); white-space: nowrap; }
 
+/* ---- hourly forecast */
+#hourly-sec { padding-bottom: 0; }
+#hourly-summary { gap: 4px 20px; margin-bottom: 10px; }
+#hourly-summary b { color: var(--s5); font: 600 18px var(--num); }
+@media (min-width: 1200px) {
+  #hourly .det :is(th, td):not(.rl) { min-width: 42px; padding-inline: 2px; }
+  #hourly .det th[scope="col"] { font-size: 13px; }
+}
+#hourly th small { display: block; color: var(--muted); font-weight: 500; }
+#hourly th.night { background: var(--s1); }
+#hourly .sn { padding-bottom: 0; color: var(--s5); }
+.snow-plot { height: 48px; display: flex; align-items: flex-end; justify-content: center; margin-top: 4px; }
+.snow-plot i { width: 55%; border-radius: 4px 4px 0 0; background: var(--s5); }
+#hourly .det td.trend { padding-inline: 0; vertical-align: bottom; }
+.trend svg { display: block; width: 100%; height: 36px; fill: var(--warm); }
+.trend line { stroke: var(--warm); stroke-width: 2; }
+@media (max-width: 480px) {
+  #hourly-tabs { width: 100%; }
+  #hourly-tabs button { flex: 1; padding: 0 2px; font-size: 13px; }
+}
+
 /* ---- tabs */
 .tabs { display: inline-flex; background: var(--bg2); border-radius: 22px; padding: 4px; gap: 2px; }
 .tabs button { border: 0; background: none; border-radius: 18px; padding: 0 14px; height: 36px; font-size: 14px; white-space: nowrap; }
-.tabs button[aria-selected="true"] { background: var(--field); color: #fff; font-weight: 600; }
+.tabs button:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--field); color: #fff; font-weight: 600; }
 
 /* ---- period table */
 .detail-wrap { border: 1px solid var(--line); border-radius: 12px; }
