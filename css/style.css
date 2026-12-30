@@ -299,6 +299,7 @@ table.cmp { border-collapse: collapse; font-size: 14px; min-width: 100%; }
 .cmp thead th { color: var(--muted); font-weight: 600; font-size: 13px; }
 .cmp th.m { text-align: left; font-weight: 600; position: sticky; left: 0; background: var(--bg); }
 .cmp th.m small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; }
+.cmp th.m small + small { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
 .cmp td b { font: 700 18px var(--num); }
 .cmp td span { font: 500 15px var(--num); color: var(--muted); }
 .cmp td.tot { border-left: 2px solid var(--line); }

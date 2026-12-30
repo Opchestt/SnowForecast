@@ -1,5 +1,5 @@
 import {
-  MODELS, modelsFor, fetchForecast, fetchPastForecast, fetchRunTimes, COMPARE_DAYS,
+  MODELS, modelsFor, fetchForecast, fetchPastForecast, runSources, fetchRunTimes, COMPARE_DAYS,
 } from './api.js';
 import {
   SLR_MODES, SLOTS, blend, buildRows, next24Hours, nextNight, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
@@ -111,7 +111,7 @@ async function load({ quiet = false } = {}) {
   const r = state.resort;
   const my = ++state.req;
   const e = elevs(r);
-  fetchRunTimes(state.models).then((runs) => {
+  fetchRunTimes(state.models, r).then((runs) => {
     if (my !== state.req) return;
     state.runs = runs;
     if (state.data) renderCompare();
@@ -727,10 +727,14 @@ function renderCompare() {
   const rowsHtml = table.map((tbl) => {
     const info = MODELS[tbl.m];
     const tot = totals(tbl);
-    const run = state.runs[tbl.m] ?? {};
-    const times = [[run.init, '起報'], [run.ready, '更新']].filter(([t]) => t)
-      .map(([t, what]) => `<br>${clockLabel(t)} ${what}`).join('');
-    return `<tr><th class="m" scope="row">${esc(info.name)}<small>${info.res}${times}</small></th>
+    const sources = runSources(tbl.m, state.resort);
+    const details = sources.map(({ run, label }) => {
+      const { init, ready } = state.runs[run] ?? {};
+      const times = [[init, '起報'], [ready, '更新']].filter(([t]) => t)
+        .map(([t, what]) => `<br>${clockLabel(t)} ${what}`).join('');
+      return `<small>${esc(label)}${times}</small>`;
+    }).join('') || `<small>${esc(info.res)}</small>`;
+    return `<tr><th class="m" scope="row">${esc(info.name)}${details}</th>
       ${days.map((d) => cell(tbl.top.get(d), tbl.base.get(d))).join('')}
       <td class="tot"><b>${cm(tot.t)}</b> <span>/ ${cm(tot.b)}</span>${tot.n < days.length ? `<br><span>（約 ${Math.max(1, tot.n)} 天）</span>` : ''}</td></tr>`;
   }).join('');

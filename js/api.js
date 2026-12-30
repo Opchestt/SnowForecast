@@ -10,7 +10,7 @@ export const MODELS = {
   jma_gsm: { name: 'JMA GSM', short: 'GSM', res: '20 km', run: 'jma_gsm' },
   ecmwf_ifs: { name: 'ECMWF IFS', short: 'ECMWF', res: '9 km', run: 'ecmwf_ifs' },
   gfs_seamless: { name: 'NOAA GFS', short: 'GFS', res: '13 km', run: 'ncep_gfs013' },
-  icon_seamless: { name: 'DWD ICON', short: 'ICON', res: '13 km' },
+  icon_seamless: { name: 'DWD ICON', short: 'ICON', res: '13 km', run: 'dwd_icon_global_native' },
   ukmo_seamless: { name: 'UK Met Office', short: 'UKMO', res: '10 km', run: 'ukmo_global_deterministic_10km' },
   gem_seamless: { name: 'Canada GEM', short: 'GEM', res: '15 km' },
   meteofrance_seamless: { name: 'Météo-France', short: 'Météo-France', res: '1.3–25 km', run: 'meteofrance_arpege_europe' },
@@ -42,7 +42,7 @@ const cache = new Map();
 const TTL = 20 * 60 * 1000;
 
 export async function getJSON(params, base = BASE) {
-  const url = `${base}?${new URLSearchParams(params)}`;
+  const url = params ? `${base}?${new URLSearchParams(params)}` : base;
   const hit = cache.get(url);
   if (hit && Date.now() - hit.t < TTL) return hit.data;
   const res = await fetch(url);
@@ -113,27 +113,40 @@ export async function fetchPastForecast(points, models, from, to) {
   ));
 }
 
-/**
- * Each model's latest run, where Open-Meteo publishes it: { init, ready } in Unix
- * seconds, the time the forecast starts from and the time Open-Meteo had it ready.
- */
-export async function fetchRunTimes(models) {
+// Reference areas from Open-Meteo Sources/App/Icon/Icon.swift (regular grids).
+// The seamless forecast does not expose which grid supplied each hour.
+export function runSources(model, { lat, lon } = {}) {
+  const { run, res } = MODELS[model];
+  if (!run) return [];
+  if (model !== 'icon_seamless') return [{ run, label: res }];
+  const sources = [{ run, label: `全球 ${res}` }];
+  if (lat >= 29.5 && lat <= 70.5 && lon >= -23.5 && lon <= 62.5) {
+    sources.push({ run: 'dwd_icon_eu_native', label: '歐洲 EU 7 km' });
+  }
+  if (lat >= 43.18 && lat <= 58.08 && lon >= -3.94 && lon <= 20.34) {
+    sources.push({ run: 'dwd_icon_d2_native', label: '中歐 D2 2 km' });
+  }
+  return sources;
+}
+
+function unixTime(value) {
+  return Number.isSafeInteger(value) && value > 0 && value <= 8640000000000 ? value : null;
+}
+
+/** Latest initialisation and availability in Unix seconds, keyed by dataset. */
+export async function fetchRunTimes(models, resort) {
   const out = {};
-  await Promise.all(models.filter((m) => MODELS[m].run).map(async (m) => {
-    const url = `https://api.open-meteo.com/data/${MODELS[m].run}/static/meta.json`;
-    const hit = cache.get(url);
-    if (hit && Date.now() - hit.t < TTL) {
-      out[m] = hit.data;
-      return;
-    }
+  const sources = models.flatMap((m) => runSources(m, resort));
+  await Promise.all(sources.map(async ({ run }) => {
+    const url = `https://api.open-meteo.com/data/${run}/static/meta.json`;
     try {
-      const res = await fetch(url);
-      if (!res.ok) return;
-      const meta = await res.json();
-      out[m] = { init: meta.last_run_initialisation_time, ready: meta.last_run_availability_time };
-      cache.set(url, { t: Date.now(), data: out[m] });
+      const meta = await getJSON(null, url);
+      out[run] = {
+        init: unixTime(meta.last_run_initialisation_time),
+        ready: unixTime(meta.last_run_availability_time),
+      };
     } catch {
-      // optional information only
+      // A missing timestamp must not hide other datasets or affect forecasts.
     }
   }));
   return out;
