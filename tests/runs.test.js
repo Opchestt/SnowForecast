@@ -40,3 +40,28 @@ test('ICON metadata is cached per dataset and regional failures stay isolated', 
   });
   assert.deepEqual(calls, [globalRun, euRun, d2Run, 'ncep_gfs013']);
 });
+
+test('retry fetches incomplete or failed timestamps without reloading valid metadata', async (t) => {
+  // Isolate the module's 20-minute cache from the other tests.
+  const { fetchRunTimes } = await import('../js/api.js?retry-test');
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const id = new URL(url).pathname.split('/')[2];
+    calls.push(id);
+    assert.equal(options.cache, 'no-cache');
+    const first = calls.indexOf(id) === calls.length - 1;
+    if (first && id === euRun) throw new Error('offline');
+    return { ok: true, json: async () => ({
+      last_run_initialisation_time: 4000,
+      last_run_availability_time: first && id === d2Run ? null : 4100,
+    }) };
+  });
+  const first = await fetchRunTimes([icon], zugspitze);
+  assert.equal(first[euRun], undefined);
+  assert.equal(first[d2Run].ready, null);
+  const retry = await fetchRunTimes([icon], zugspitze);
+  assert.equal(retry[euRun].ready, 4100);
+  assert.equal(retry[d2Run].ready, 4100);
+  assert.deepEqual(retry[globalRun], first[globalRun]);
+  assert.deepEqual(calls, [globalRun, euRun, d2Run, euRun, d2Run]);
+});

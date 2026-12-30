@@ -1,11 +1,13 @@
 // Offline shell: app files come from the network when online (so updates show up
 // right away) and from the cache when offline. Forecast requests are never cached here.
-const CACHE = 'powdercast-v16';
-const SHELL = ['./', 'index.html', 'css/style.css', 'js/app.js', 'js/api.js', 'js/snow.js', 'js/resorts.js', 'js/obs.js', 'js/rank.js', 'js/map.js', 'data/snotel.json',
+const CACHE = 'powdercast-v17';
+const SHELL = ['./', 'index.html', 'css/style.css', 'js/app.js?v=17', 'js/api.js?v=17', 'js/snow.js', 'js/resorts.js', 'js/obs.js', 'js/rank.js?v=17', 'js/map.js', 'data/snotel.json',
   'data/resorts.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // A new cache name alone can still populate the shell from the HTTP cache.
+  const requests = SHELL.map((path) => new Request(path, { cache: 'reload' }));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(requests)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -17,7 +19,8 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  e.respondWith(fetch(e.request).then((res) => {
+  const code = ['document', 'script', 'style'].includes(e.request.destination);
+  e.respondWith(fetch(e.request, code ? { cache: 'no-cache' } : {}).then((res) => {
     if (res.ok) {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));

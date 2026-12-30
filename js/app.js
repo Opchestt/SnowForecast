@@ -1,6 +1,6 @@
 import {
   MODELS, modelsFor, fetchForecast, fetchPastForecast, runSources, fetchRunTimes, COMPARE_DAYS,
-} from './api.js';
+} from './api.js?v=17';
 import {
   SLR_MODES, SLOTS, blend, buildRows, next24Hours, nextNight, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
   addHours, addDays, reliability, snowByDay, scoreDays,
@@ -11,7 +11,7 @@ import {
 import { observe, providerFor, SOURCES } from './obs.js';
 import {
   REGIONS, WINDOWS, regionOf, fetchRanking, ranked, rankingAge,
-} from './rank.js';
+} from './rank.js?v=17';
 import { SNOW_SCALE, loadMapLibre, SnowMap } from './map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -41,6 +41,7 @@ const state = {
   resort: null,
   models: [], // the models averaged for this resort
   runs: {},
+  runsLoading: false,
   mode: store.get('mode', 'auto'),
   tab: store.get('tab', 'top'),
   favs: store.get('favs', []),
@@ -107,15 +108,21 @@ async function show(r) {
   await load();
 }
 
+async function loadRunTimes() {
+  const my = state.req;
+  state.runsLoading = true;
+  const runs = await fetchRunTimes(state.models, state.resort);
+  if (my !== state.req) return;
+  state.runs = runs;
+  state.runsLoading = false;
+  if (state.data) renderCompare();
+}
+
 async function load({ quiet = false } = {}) {
   const r = state.resort;
   const my = ++state.req;
   const e = elevs(r);
-  fetchRunTimes(state.models, r).then((runs) => {
-    if (my !== state.req) return;
-    state.runs = runs;
-    if (state.data) renderCompare();
-  });
+  loadRunTimes();
   if (!quiet) showLoading(e);
   loadObs({ quiet });
   try {
@@ -732,7 +739,9 @@ function renderCompare() {
       const { init, ready } = state.runs[run] ?? {};
       const times = [[init, '起報'], [ready, '更新']].filter(([t]) => t)
         .map(([t, what]) => `<br>${clockLabel(t)} ${what}`).join('');
-      return `<small>${esc(label)}${times}</small>`;
+      const status = init && ready ? '' : state.runsLoading ? '<br>時間載入中…'
+        : '<br>時間未完整取得 <button type="button" class="link" data-retry-runs>重試</button>';
+      return `<small>${esc(label)}${times}${status}</small>`;
     }).join('') || `<small>${esc(info.res)}</small>`;
     return `<tr><th class="m" scope="row">${esc(info.name)}${details}</th>
       ${days.map((d) => cell(tbl.top.get(d), tbl.base.get(d))).join('')}
@@ -807,6 +816,12 @@ function openCustom() {
 // ---------------------------------------------------------------- events
 
 function bind() {
+  $('compare').addEventListener('click', (e) => {
+    if (state.runsLoading || !state.data || !e.target.closest('[data-retry-runs]')) return;
+    loadRunTimes();
+    renderCompare();
+  });
+
   const q = $('q');
   q.addEventListener('input', renderResults);
   q.addEventListener('focus', renderResults);

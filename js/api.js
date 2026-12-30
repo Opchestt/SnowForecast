@@ -41,11 +41,11 @@ const UPPER = LEVELS.flatMap((l) => [`temperature_${l}hPa`, `geopotential_height
 const cache = new Map();
 const TTL = 20 * 60 * 1000;
 
-export async function getJSON(params, base = BASE) {
+export async function getJSON(params, base = BASE, options) {
   const url = params ? `${base}?${new URLSearchParams(params)}` : base;
   const hit = cache.get(url);
   if (hit && Date.now() - hit.t < TTL) return hit.data;
-  const res = await fetch(url);
+  const res = await fetch(url, options);
   let data = null;
   try {
     data = await res.json();
@@ -140,11 +140,15 @@ export async function fetchRunTimes(models, resort) {
   await Promise.all(sources.map(async ({ run }) => {
     const url = `https://api.open-meteo.com/data/${run}/static/meta.json`;
     try {
-      const meta = await getJSON(null, url);
+      const meta = await getJSON(null, url, {
+        cache: 'no-cache', signal: AbortSignal.timeout?.(8000),
+      });
       out[run] = {
         init: unixTime(meta.last_run_initialisation_time),
         ready: unixTime(meta.last_run_availability_time),
       };
+      // Let a manual retry bypass incomplete metadata even within the cache TTL.
+      if (!out[run].init || !out[run].ready) cache.delete(url);
     } catch {
       // A missing timestamp must not hide other datasets or affect forecasts.
     }
