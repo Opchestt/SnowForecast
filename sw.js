@@ -1,7 +1,7 @@
 // Offline shell: app files come from the network when online (so updates show up
 // right away) and from the cache when offline. Forecast requests are never cached here.
-const CACHE = 'powdercast-v19';
-const SHELL = ['./', 'index.html', 'css/style.css?v=19', 'js/app.js?v=19', 'js/api.js?v=19', 'js/snow.js?v=19', 'js/resorts.js', 'js/obs.js?v=19', 'js/rank.js?v=19', 'js/map.js', 'data/snotel.json',
+const CACHE = 'powdercast-v20';
+const SHELL = ['./', 'index.html', 'css/style.css?v=20', 'js/app.js?v=20', 'js/lfm.js?v=20', 'js/api.js?v=20', 'js/snow.js?v=20', 'js/resorts.js', 'js/obs.js?v=20', 'js/rank.js?v=20', 'js/map.js', 'data/snotel.json',
   'data/resorts.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -19,6 +19,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.endsWith('/data/lfm.json')) return;
   const code = ['document', 'script', 'style'].includes(e.request.destination);
   e.respondWith(fetch(e.request, code ? { cache: 'no-cache' } : {}).then((res) => {
     if (res.ok) {

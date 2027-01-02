@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=19">
+<link rel="stylesheet" href="css/style.css?v=20">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -126,6 +126,14 @@
     <p id="hourly-summary" class="legend"></p>
     <div id="hourly" class="scroll detail-wrap" role="region" aria-label="逐時預報，可左右捲動" tabindex="0"></div>
     <p class="note">雪場當地時間。雨雪量為該整點前一小時的累積，例如 09:00 代表 08:00–09:00。夜間為 18:00 至隔天 06:00。缺資料以「—」表示。</p>
+    <details id="lfm-info" class="note" hidden>
+      <summary id="lfm-status"></summary>
+      <p>日本雪場在未來 0–6、6–10 小時有資料時加入 LFM，10–18 小時只用涵蓋該時段的延長預報。超過 18 小時或缺資料時沿用原有模型。各模型等權平均。</p>
+      <p>可匯入由日本氣象廳 LFM 地面資料轉換的 JSON，檔案僅在此分頁使用，不會上傳。<a href="https://github.com/Opchestt/SnowForecast/blob/HEAD/LFM.md" target="_blank" rel="noopener">轉換說明</a>。氣溫依標高每升高 100 m 下修約 0.65°C。</p>
+      <label>載入本機 LFM 檔案 <input id="lfm-file" type="file" accept=".json,application/json"></label>
+      <button class="link" type="button" id="lfm-reset" hidden>移除本機資料</button>
+      <span class="err" role="status" id="lfm-message"></span>
+    </details>
   </section>
 
   <section class="band">
@@ -179,7 +187,7 @@
       </div>
       <div>
         <h3>用哪個模型</h3>
-        <p>主要預報是多個天氣模型的平均：日本用氣象廳 MSM、GSM，加上 ECMWF、GFS、ICON、UKMO 共 6 個；其他地區 5 個。各模型先各自算出雪量再平均。用去年冬天日本、美國、加拿大和奧地利的測站實測比對，平均整體上比只用一個模型準。各模型的預報長度不同，越後面能平均的越少，逐時段表的「模型數」會標出來。風、雲量和凍結高度仍用單一模型。</p>
+        <p>主要預報是多個天氣模型的平均：日本用氣象廳 MSM、GSM，加上 ECMWF、GFS、ICON、UKMO 共 6 個，短期有可用的日本氣象廳 LFM 時才加入第 7 個模型。其他地區使用 5 個模型。各模型先各自算出雪量再平均。用去年冬天日本、美國、加拿大和奧地利的測站實測比對，平均整體上比只用一個模型準。各模型的預報長度不同，越後面能平均的越少，逐時段表的「模型數」會標出來。風、雲量和凍結高度仍用單一模型。</p>
       </div>
       <div>
         <h3>限制</h3>
@@ -212,6 +220,6 @@
   </form>
 </dialog>
 
-<script type="module" src="js/app.js?v=19"></script>
+<script type="module" src="js/app.js?v=20"></script>
 </body>
 </html>

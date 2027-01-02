@@ -1,17 +1,18 @@
+import { LFM, addLfm, fetchLfm, lfmBand } from './lfm.js?v=20';
 import {
   MODELS, modelsFor, fetchForecast, fetchPastForecast, runSources, fetchRunTimes,
-} from './api.js?v=19';
+} from './api.js?v=20';
 import {
   SLR_MODES, SLOTS, blend, buildRows, next24Hours, nextNight, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
   comparisonDays, comparisonSnow, forecastExtent, addHours, addDays, reliability, snowByDay, scoreDays,
-} from './snow.js?v=19';
+} from './snow.js?v=20';
 import {
   loadResorts, allResorts, findById, findByName, search, displayName, regionLabel, DEFAULT_ID,
 } from './resorts.js';
-import { observe, providerFor, SOURCES } from './obs.js?v=19';
+import { observe, providerFor, SOURCES } from './obs.js?v=20';
 import {
   REGIONS, WINDOWS, regionOf, fetchRanking, ranked, rankingAge,
-} from './rank.js?v=19';
+} from './rank.js?v=20';
 import { SNOW_SCALE, loadMapLibre, SnowMap } from './map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -48,6 +49,7 @@ const state = {
   over: store.get('over', {}),
   custom: store.get('custom', []),
   fc: null,
+  localLfm: null,
   data: null,
   req: 0,
   obs: null, // { cards, past }: observed days, and what was forecast for them a day ahead
@@ -94,6 +96,7 @@ const REFRESH_MS = 30 * 60 * 1000; // re-fetch when the data is older than this
 
 async function show(r) {
   state.resort = r;
+  $('lfm-message').textContent = '';
   store.set('last', r.id);
   const hash = `#r-${r.id}`;
   if (location.hash !== hash) history.replaceState(null, '', hash);
@@ -126,9 +129,9 @@ async function load({ quiet = false } = {}) {
   if (!quiet) showLoading(e);
   loadObs({ quiet });
   try {
-    const fc = await fetchForecast(r, [e.top, e.mid, e.base]);
+    const [fc, lfm] = await Promise.all([fetchForecast(r, [e.top, e.mid, e.base]), fetchLfm(r)]);
     if (my !== state.req) return;
-    state.fc = { ...fc, fetched: new Date() };
+    state.fc = { ...fc, lfm, fetched: new Date() };
     compute();
     renderForecast();
   } catch (err) {
@@ -253,17 +256,21 @@ function showLoading(e) {
 }
 
 function compute() {
-  const { snow, air, upper, offset } = state.fc;
+  const { air, upper, offset } = state.fc;
+  const now = localNow(offset);
   const e = elevs(state.resort);
   const roles = ['top', 'mid', 'base'];
-  const mixes = snow.map((loc) => blend(loc.hourly, state.models, state.mode));
+  const withLfm = (feed) => addLfm(state.fc, state.resort, state.models, roles.map((k) => e[k]), now, feed);
+  const local = state.localLfm && withLfm(state.localLfm);
+  const lfm = local?.init ? { ...local, local: true } : withLfm(state.fc.lfm);
+  const { snow, models } = lfm;
+  const mixes = snow.map((loc) => blend(loc.hourly, models, state.mode));
   const rows = {};
   roles.forEach((role, k) => {
     rows[role] = buildRows({
       snow: mixes[k], air, upper, elev: e[role], role, baseElev: e.base, baseTemps: mixes[2].t,
     });
   });
-  const now = localNow(offset);
   let end = null;
   for (let i = rows.top.length - 1; i >= 0; i--) {
     if (rows.top[i].p != null) {
@@ -272,12 +279,12 @@ function compute() {
     }
   }
   // Each model on its own, for the reliability of each day and the comparison table.
-  const each = state.models.map((m) => ({
+  const each = models.map((m) => ({
     m,
     top: modelDaily(snow[0].hourly, m, state.mode, now),
     base: modelDaily(snow[2].hourly, m, state.mode, now),
   }));
-  state.data = { rows, each, now, end, fetched: state.fc.fetched, offset };
+  state.data = { rows, each, now, end, lfm, fetched: state.fc.fetched, offset };
 }
 
 // ---------------------------------------------------------------- rendering
@@ -311,12 +318,13 @@ function clockLabel(unix) {
 }
 
 function renderPlan() {
-  $('plan').innerHTML = `<div class="step"><b>${state.models.length} 個模型的平均</b><span>${state.models.map((m) => esc(MODELS[m].short)).join('・')}</span></div>`;
+  const models = state.data?.lfm?.init && state.resort.cc === 'JP' ? state.data.lfm.models : state.models;
+  $('plan').innerHTML = `<div class="step"><b>${models.includes(LFM) ? '短期最多 7' : models.length} 個模型的平均</b><span>${models.map((m) => esc(MODELS[m].short)).join('・')}</span></div>`;
 }
 
 function renderNote() {
   const d = state.data;
-  $('model-note').textContent = `各模型每 3–12 小時出新的一輪${d
+  $('model-note').textContent = `一般模型每 3–12 小時出新的一輪${d
     ? `；資料取得於 ${d.fetched.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}，頁面開著時每 30 分鐘自動更新` : ''}。`;
 }
 
@@ -678,7 +686,15 @@ function renderHourly() {
       ${row('雲量 %', 'cc', (r) => rounded(r.cloud))}
       ${row('凍結高度 m', 'fl', (r) => r.fl == null ? '—' : Math.round(r.fl / 50) * 50)}
       ${row('模型數', 'src', (r) => r.n || '—')}
+      ${state.data.lfm.init ? row('JMA LFM', 'src', (r, i) =>
+        state.data.lfm.used.has(r.time) ? `<b title="${lfmBand(i + 1)} 小時">納入</b>` : '—') : ''}
     </tbody></table>`;
+  const { used, init } = state.data.lfm;
+  $('lfm-info').hidden = state.resort.cc !== 'JP';
+  $('lfm-reset').hidden = !state.localLfm;
+  $('lfm-status').textContent = init
+    ? `JMA LFM（${state.data.lfm.local ? '本機' : '實驗'}）・${clockLabel(init)} 起報，${used.size} 個時段納入平均`
+    : 'JMA LFM（實驗）・無可用資料，沿用原有模型';
   $('hourly-sec').hidden = false;
 }
 
@@ -746,6 +762,9 @@ function renderCompare() {
   };
   const rowsHtml = table.map((tbl) => {
     const info = MODELS[tbl.m];
+    if (tbl.m === LFM) {
+      return row(tbl, `JMA LFM<small>1 km・實驗<br>${clockLabel(state.data.lfm.init)} 起報</small>`);
+    }
     const sources = runSources(tbl.m, state.resort);
     const details = sources.map(({ run, label }) => {
       const { init, ready } = state.runs[run] ?? {};
@@ -826,6 +845,34 @@ function openCustom() {
 // ---------------------------------------------------------------- events
 
 function bind() {
+  $('lfm-file').addEventListener('change', async (event) => {
+    const [file] = event.target.files;
+    event.target.value = '';
+    const my = state.req;
+    if (!file || !state.data) return;
+    try {
+      if (file.size > 2000000) throw new Error();
+      const feed = JSON.parse(await file.text());
+      if (my !== state.req) return;
+      const e = elevs(state.resort);
+      if (!addLfm(state.fc, state.resort, state.models, [e.top, e.mid, e.base], localNow(state.fc.offset), feed).init) {
+        throw new Error();
+      }
+      state.localLfm = feed;
+    } catch {
+      if (my === state.req) $('lfm-message').textContent = '無法使用此檔案，請確認格式、雪場及起報時間。預報未變更。';
+      return;
+    }
+    $('lfm-message').textContent = '';
+    compute();
+    renderForecast();
+  });
+  $('lfm-reset').addEventListener('click', () => {
+    state.localLfm = null;
+    $('lfm-message').textContent = '';
+    compute();
+    renderForecast();
+  });
   $('compare').addEventListener('click', (e) => {
     if (state.runsLoading || !state.data || !e.target.closest('[data-retry-runs]')) return;
     loadRunTimes();

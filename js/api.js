@@ -1,11 +1,12 @@
 // Open-Meteo client: free, no API key, CORS enabled. https://open-meteo.com
-import { LEVELS, stitch } from './snow.js?v=19';
+import { LEVELS, stitch } from './snow.js?v=20';
 
 const BASE = 'https://api.open-meteo.com/v1/forecast';
 const PAST = 'https://previous-runs-api.open-meteo.com/v1/forecast'; // what earlier runs said
 
 // run: the name under which Open-Meteo publishes the model's latest run time, if it does.
 export const MODELS = {
+  jma_lfm: { name: 'JMA LFM', short: 'LFM', res: '1 km' },
   jma_msm: { name: 'JMA MSM', short: 'MSM', res: '5 km', run: 'jma_msm' },
   jma_gsm: { name: 'JMA GSM', short: 'GSM', res: '20 km', run: 'jma_gsm' },
   ecmwf_ifs: { name: 'ECMWF IFS', short: 'ECMWF', res: '9 km', run: 'ecmwf_ifs' },
