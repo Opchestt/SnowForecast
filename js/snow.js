@@ -434,20 +434,19 @@ export function snowByDay(hourly, models, mode, dates, start) {
   });
 }
 
-/** Forecast against observation over the days that have both: totals and mean absolute error. */
+/** Forecast minus observation. Only paired days count toward either mean. */
 export function scoreDays(observed, forecast) {
-  const out = { n: 0, obs: 0, fc: 0, mae: null };
-  let err = 0;
-  observed.forEach((o, i) => {
+  let n = 0, obs = 0, fc = 0, absolute = 0;
+  const errors = observed.map((o, i) => {
     const f = forecast[i];
-    if (num(o) == null || num(f) == null) return;
-    out.n++;
-    out.obs += o;
-    out.fc += f;
-    err += Math.abs(f - o);
+    if (num(o) == null || num(f) == null) return null;
+    n++;
+    obs += o;
+    fc += f;
+    absolute += Math.abs(f - o);
+    return f - o;
   });
-  if (out.n) out.mae = err / out.n;
-  return out;
+  return { n, obs, fc, errors, bias: n ? (fc - obs) / n : null, mae: n ? absolute / n : null };
 }
 
 // ---- how far to trust one day's snowfall

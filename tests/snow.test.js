@@ -253,7 +253,22 @@ test('snowByDay: adds up the 24 hours of each observation day, null when any is 
 
 test('scoreDays: totals and mean error over the days with both numbers', () => {
   const s = scoreDays([10, null, 0, 4], [6, 5, 1, null]);
-  assert.deepEqual(s, { n: 2, obs: 10, fc: 7, mae: 2.5 });
+  assert.deepEqual(s, { n: 2, obs: 10, fc: 7, mae: 2.5, bias: -1.5, errors: [-4, null, 1, null] });
   assert.equal(scoreDays([null], [3]).mae, null);
   assert.equal(scoreDays([1, 2], []).n, 0);
+});
+
+test('scoreDays: overestimates are positive, underestimates negative and exact forecasts zero', () => {
+  const s = scoreDays([1, 3, 0], [2.5, 1.5, 0]);
+  assert.deepEqual(s.errors, [1.5, -1.5, 0]);
+  assert.equal(s.bias, 0);
+  assert.equal(s.mae, 1);
+  assert.equal(scoreDays([0, 4], [1, 8]).bias, 2.5);
+});
+
+test('scoreDays: missing values stay separate from zero snowfall', () => {
+  const s = scoreDays([null, 0, 5], [3, null]);
+  assert.deepEqual(s.errors, [null, null, null]);
+  assert.equal(s.bias, null);
+  assert.equal(s.mae, null);
 });

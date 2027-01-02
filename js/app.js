@@ -1,17 +1,17 @@
 import {
   MODELS, modelsFor, fetchForecast, fetchPastForecast, runSources, fetchRunTimes,
-} from './api.js?v=18';
+} from './api.js?v=19';
 import {
   SLR_MODES, SLOTS, blend, buildRows, next24Hours, nextNight, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
   comparisonDays, comparisonSnow, forecastExtent, addHours, addDays, reliability, snowByDay, scoreDays,
-} from './snow.js?v=18';
+} from './snow.js?v=19';
 import {
   loadResorts, allResorts, findById, findByName, search, displayName, regionLabel, DEFAULT_ID,
 } from './resorts.js';
-import { observe, providerFor, SOURCES } from './obs.js?v=18';
+import { observe, providerFor, SOURCES } from './obs.js?v=19';
 import {
   REGIONS, WINDOWS, regionOf, fetchRanking, ranked, rankingAge,
-} from './rank.js?v=18';
+} from './rank.js?v=19';
 import { SNOW_SCALE, loadMapLibre, SnowMap } from './map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -196,6 +196,10 @@ function renderObs() {
   $('obs-fc-note').hidden = !past;
 }
 
+const signedCm = new Intl.NumberFormat('en-US', {
+  signDisplay: 'exceptZero', minimumFractionDigits: 1, maximumFractionDigits: 1,
+});
+
 function obsCard(c, e, past) {
   const { st } = c;
   let rel;
@@ -211,18 +215,24 @@ function obsCard(c, e, past) {
   // "–" marks a day without data, so it can't be read as 0 cm
   const bar = (v, cls) => `<div class="${cls}"><span>${v == null ? '–' : Math.round(v) > 0 ? n(v) : ''}</span>${v > 0.05 ? `<i style="height:calc((100% - 18px) * ${(v / max).toFixed(3)})"></i>` : ''}</div>`;
   const bars = c.days.map((x, i) => {
+    const error = score.errors[i];
+    const diff = error == null ? '—' : signedCm.format(error);
     const tip = [`${dayLabel(x.date)}：${c.barLabel} ${n(x.v)} cm`,
       past && `前一天的預報 ${n(fc[i])} cm`,
+      error != null && `預報偏差 ${diff} cm`,
       x.depth != null && `當天結束時積雪 ${n(x.depth)} cm`].filter(Boolean).join('，');
-    return `<div class="ob" title="${esc(tip)}"><div class="pair">${bar(x.v, 'got')}${past ? bar(fc[i], 'fc') : ''}</div><em>${md(x.date)}</em></div>`;
+    return `<div class="ob" title="${esc(tip)}"><div class="pair">${bar(x.v, 'got')}${past ? bar(fc[i], 'fc') : ''}</div><em>${md(x.date)}</em>${past ? `<span class="odiff">${diff}</span>` : ''}</div>`;
   }).join('');
   const verdict = score.n >= 3
-    ? `<p class="oerr">這 ${score.n} 天${c.barLabel.replace(/^每日|（估計）$/g, '')}共 <b>${n(score.obs)}</b> cm，前一天的預報共 <b>${n(score.fc)}</b> cm；平均每天差 <b>${score.mae.toFixed(1)}</b> cm。</p>`
+    ? `<p class="oerr">${score.n} 天實測共 <b>${score.obs.toFixed(1)}</b> cm，預報共 <b>${score.fc.toFixed(1)}</b> cm。</p>
+      <div class="oscore"><span>平均每日偏差 <b>${signedCm.format(score.bias)}</b> cm</span>
+      <span>平均絕對誤差 <b>${score.mae.toFixed(1)}</b> cm</span></div>`
     : '';
   return `<article class="ocard">${head}
     <div class="onow">${c.metrics.map((m) => `<div><b>${n(m.value, m.signed)}</b><small>cm</small><span>${esc(m.label)}</span></div>`).join('')}</div>
     <p class="olbl">${esc(c.barLabel)}${past ? '<span class="key"><i class="got"></i>實測<i class="fc"></i>前一天的預報</span>' : ''}</p>
-    <div class="obars">${bars}</div>
+    <div class="obars${past ? ' paired' : ''}">${bars}</div>
+    ${past ? '<p class="olbl">偏差（cm）＝預報 − 實測。＋高估，−低估。</p>' : ''}
     ${verdict}
     <p class="osrc">${c.time ? `${esc(c.time)}・` : ''}<a href="${esc(c.link)}" target="_blank" rel="noopener">查看原始資料</a></p>
   </article>`;

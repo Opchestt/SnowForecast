@@ -1,5 +1,5 @@
 // Open-Meteo client: free, no API key, CORS enabled. https://open-meteo.com
-import { LEVELS, stitch } from './snow.js?v=18';
+import { LEVELS, stitch } from './snow.js?v=19';
 
 const BASE = 'https://api.open-meteo.com/v1/forecast';
 const PAST = 'https://previous-runs-api.open-meteo.com/v1/forecast'; // what earlier runs said

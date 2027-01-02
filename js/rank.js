@@ -1,7 +1,7 @@
 // "Where has it snowed the most?" — model snowfall at the summits of many
 // resorts, fetched from Open-Meteo per region; drives the snow map and the ranking.
-import { getJSON } from './api.js?v=18';
-import { blend, SLR_MODES } from './snow.js?v=18';
+import { getJSON } from './api.js?v=19';
+import { blend, SLR_MODES } from './snow.js?v=19';
 
 const EUROPE = ['AT', 'CH', 'FR', 'IT', 'DE', 'LI', 'AD', 'ES', 'NO', 'SE', 'FI', 'IS', 'SI', 'HR', 'SK', 'CZ', 'PL',
   'HU', 'RO', 'BG', 'RS', 'BA', 'ME', 'MK', 'AL', 'GR', 'GB', 'BE', 'NL', 'LU', 'PT', 'UA', 'EE', 'LV', 'LT'];
