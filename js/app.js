@@ -1,17 +1,17 @@
 import {
-  MODELS, modelsFor, fetchForecast, fetchPastForecast, runSources, fetchRunTimes, COMPARE_DAYS,
-} from './api.js?v=17';
+  MODELS, modelsFor, fetchForecast, fetchPastForecast, runSources, fetchRunTimes,
+} from './api.js?v=18';
 import {
   SLR_MODES, SLOTS, blend, buildRows, next24Hours, nextNight, aggregatePeriods, dailyTotals, sumWindow, modelDaily, localNow,
-  addHours, addDays, reliability, snowByDay, scoreDays,
-} from './snow.js';
+  comparisonDays, comparisonSnow, forecastExtent, addHours, addDays, reliability, snowByDay, scoreDays,
+} from './snow.js?v=18';
 import {
   loadResorts, allResorts, findById, findByName, search, displayName, regionLabel, DEFAULT_ID,
 } from './resorts.js';
-import { observe, providerFor, SOURCES } from './obs.js';
+import { observe, providerFor, SOURCES } from './obs.js?v=18';
 import {
   REGIONS, WINDOWS, regionOf, fetchRanking, ranked, rankingAge,
-} from './rank.js?v=17';
+} from './rank.js?v=18';
 import { SNOW_SCALE, loadMapLibre, SnowMap } from './map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -711,29 +711,31 @@ function renderDetail() {
 function renderCompare() {
   const { rows, each: table, now } = state.data;
   const today = now.slice(0, 10);
-  const days = Array.from({ length: COMPARE_DAYS }, (_, i) => addDays(today, i));
+  const days = comparisonDays(table, now);
+  if (!days.length) {
+    $('compare').innerHTML = '<p class="loading">目前沒有可比較的預報。</p>';
+    return;
+  }
+  const pair = (t, b) => `<b>${cm(t)}</b> <span>/ ${cm(b)}</span>`;
   const cell = (t, b) => {
-    if (!t || t.n === 0) return '<td class="na">—</td>';
-    const part = t.missing > 0;
-    return `<td${part ? ` title="只有 ${t.n} 小時資料" style="opacity:.6"` : ''}><b>${cm(t.snow)}</b> <span>/ ${cm(b?.snow ?? 0)}</span></td>`;
+    if (!t?.n && !b?.n) return '<td class="na">—</td>';
+    const partial = t?.n !== 24 || b?.n !== 24;
+    const hours = `山頂 ${t?.n ?? 0} 小時、山腳 ${b?.n ?? 0} 小時`;
+    return `<td title="${hours}">${pair(t?.n ? t.snow : null, b?.n ? b.snow : null)}${partial ? '<sup>＊</sup>' : ''}</td>`;
   };
-  const totals = (tbl) => {
-    let t = 0;
-    let b = 0;
-    let n = 0;
-    for (const d of days) {
-      const x = tbl.top.get(d);
-      if (x && x.n) {
-        t += x.snow;
-        b += tbl.base.get(d)?.snow ?? 0;
-        if (!x.missing) n++;
-      }
-    }
-    return { t, b, n };
+  const row = ({ top, base }, label, cls = '') => {
+    const summit = forecastExtent(top);
+    const foot = forecastExtent(base);
+    const until = (end) => end ? timeLabel(end) : '—';
+    const range = summit.end === foot.end
+      ? `預報至 ${until(summit.end)}`
+      : `山頂至 ${until(summit.end)}<br>山腳至 ${until(foot.end)}`;
+    return `<tr class="${cls}"><th class="m" scope="row">${label}<small class="until">${range}</small></th>
+      ${days.map((d) => cell(top.get(d), base.get(d))).join('')}
+      <td class="tot">${pair(summit.total, foot.total)}</td></tr>`;
   };
   const rowsHtml = table.map((tbl) => {
     const info = MODELS[tbl.m];
-    const tot = totals(tbl);
     const sources = runSources(tbl.m, state.resort);
     const details = sources.map(({ run, label }) => {
       const { init, ready } = state.runs[run] ?? {};
@@ -743,19 +745,17 @@ function renderCompare() {
         : '<br>時間未完整取得 <button type="button" class="link" data-retry-runs>重試</button>';
       return `<small>${esc(label)}${times}${status}</small>`;
     }).join('') || `<small>${esc(info.res)}</small>`;
-    return `<tr><th class="m" scope="row">${esc(info.name)}${details}</th>
-      ${days.map((d) => cell(tbl.top.get(d), tbl.base.get(d))).join('')}
-      <td class="tot"><b>${cm(tot.t)}</b> <span>/ ${cm(tot.b)}</span>${tot.n < days.length ? `<br><span>（約 ${Math.max(1, tot.n)} 天）</span>` : ''}</td></tr>`;
+    return row(tbl, esc(info.name) + details);
   }).join('');
-  // The average is the forecast itself, so it always matches the daily chart.
-  const main = {};
-  for (const k of ['top', 'base']) main[k] = new Map(dailyTotals(aggregatePeriods(rows[k], now)).map((d) => [d.date, d]));
-  const sum = (k) => days.reduce((s, d) => s + (main[k].get(d)?.snow ?? 0), 0);
-  const avg = days.map((d) => (main.top.has(d)
-    ? `<td><b>${cm(main.top.get(d).snow)}</b> <span>/ ${cm(main.base.get(d)?.snow ?? 0)}</span></td>` : '<td class="na">—</td>')).join('');
+  // The main forecast needs at least two models for each hour.
+  const avg = row({
+    top: comparisonSnow(rows.top, now),
+    base: comparisonSnow(rows.base, now),
+  }, '平均<small>本站的預報</small>', 'avg hl');
+  const headings = days.map((d) => `<th scope="col">${d === today ? '今天' : d < today ? '今晨至 06:00' : dayLabel(d)}</th>`).join('');
   $('compare').innerHTML = `<table class="cmp">
-    <thead><tr><th class="m">模型</th>${days.map((d, i) => `<th>${i === 0 ? '今天' : dayLabel(d)}</th>`).join('')}<th>${days.length} 天合計</th></tr></thead>
-    <tbody>${rowsHtml}<tr class="avg hl"><th class="m" scope="row">平均<small>本站的預報</small></th>${avg}<td class="tot"><b>${cm(sum('top'))}</b> <span>/ ${cm(sum('base'))}</span></td></tr></tbody>
+    <thead><tr><th class="m">模型</th>${headings}<th>可用時段合計</th></tr></thead>
+    <tbody>${rowsHtml}${avg}</tbody>
   </table>`;
 }
 

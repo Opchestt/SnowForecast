@@ -7,7 +7,7 @@
 //     days: [{date, v, depth}], dayStart, time, link }
 // dayStart: when an observation day begins, in hours after 00:00 UTC of its date, so a
 // forecast can be added up over the same 24 hours.
-import { addDays } from './snow.js';
+import { addDays } from './snow.js?v=18';
 
 const IN_CM = 2.54;
 const TTL = 15 * 60 * 1000;

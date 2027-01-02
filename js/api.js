@@ -1,5 +1,5 @@
 // Open-Meteo client: free, no API key, CORS enabled. https://open-meteo.com
-import { LEVELS, stitch } from './snow.js';
+import { LEVELS, stitch } from './snow.js?v=18';
 
 const BASE = 'https://api.open-meteo.com/v1/forecast';
 const PAST = 'https://previous-runs-api.open-meteo.com/v1/forecast'; // what earlier runs said
@@ -62,11 +62,6 @@ export async function getJSON(params, base = BASE, options) {
   return data;
 }
 
-const common = (days) => ({ timezone: 'auto', forecast_days: days, wind_speed_unit: 'ms' });
-
-export const FORECAST_DAYS = 16; // ECMWF IFS runs to 15 days, GFS to 16
-export const COMPARE_DAYS = 10;
-
 /**
  * Everything the forecast needs, in three requests: each model's temperature, humidity
  * and precipitation at every elevation; wind and cloud once for the place; and upper-air
@@ -74,7 +69,11 @@ export const COMPARE_DAYS = 10;
  */
 export async function fetchForecast({ lat, lon, cc }, elevs) {
   const air = airPlan(cc);
-  const once = { latitude: lat, longitude: lon, past_days: 2, ...common(FORECAST_DAYS) };
+  // Use the full 16-day window from this hour, not midnight, for long GFS runs.
+  const once = {
+    latitude: lat, longitude: lon, timezone: 'auto', wind_speed_unit: 'ms',
+    past_hours: 48, forecast_hours: 384,
+  };
   const chain = (ids, vars, keyVar) => getJSON({ ...once, hourly: vars.join(','), models: ids.join(',') })
     .then((d) => stitch(d.hourly, ids, vars, keyVar))
     .catch(() => null);

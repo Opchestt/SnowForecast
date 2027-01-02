@@ -161,7 +161,8 @@
       <h2>模型比較</h2>
       <p class="legend">每格：<b>山頂</b> / 山腳 新雪 cm</p>
     </div>
-    <div id="compare" class="scroll"></div>
+    <div id="compare" class="scroll" tabindex="0" role="region" aria-label="各模型預報，可左右捲動"></div>
+    <p class="note">「預報至」是雪場當地最後有資料的時間。每日從早上 6 點算到隔天早上 6 點，＊表示只有部分時段，— 表示沒有資料。各列合計的時間範圍不同，平均需至少兩個模型。</p>
     <p class="note">同一套計算方式，只換天氣模型。最下面的平均就是本站的主要預報；各模型和平均越接近，可靠度越高。「起報」是這份預報的起點，大約用到那時為止的觀測資料；「更新」是算完後可以取得的時間。兩者都是雪場當地時間，若時間載入失敗，可按「重試」重新取得。DWD ICON 依雪場位置列出全球版和適用區域版的最新時間，供參考。各時段可能採用不同版本。</p>
   </section>
 
@@ -211,6 +212,6 @@
   </form>
 </dialog>
 
-<script type="module" src="js/app.js?v=17"></script>
+<script type="module" src="js/app.js?v=18"></script>
 </body>
 </html>

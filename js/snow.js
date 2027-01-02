@@ -366,25 +366,52 @@ export function sumWindow(rows, from, to, key = 'snow') {
   return { value, n, complete: n > 0 && missing === 0 };
 }
 
-/** Per-day snow for one model at one elevation (comparison table). */
+/** One model uses the same temperature and precipitation checks as the blend. */
 export function modelDaily(hourly, model, mode, after) {
-  const T = pick(hourly, 'temperature_2m', model);
-  const RH = pick(hourly, 'relative_humidity_2m', model);
-  const P = pick(hourly, 'precipitation', model);
+  const { time, snow } = blend(hourly, [model], mode);
+  return comparisonSnow(time.map((time, i) => ({ time, snow: snow[i] })), after);
+}
+
+/** Group by ski day, retaining the actual last hour even when it falls after midnight. */
+export function comparisonSnow(rows, after) {
   const days = new Map();
-  hourly.time.forEach((tm, i) => {
-    if (after && tm <= after) return;
-    const { date } = periodOf(tm);
-    if (!days.has(date)) days.set(date, { date, snow: 0, n: 0, missing: 0 });
+  for (const { time, snow } of rows) {
+    if (after && time <= after) continue;
+    const { date } = periodOf(time);
+    if (!days.has(date)) days.set(date, { date, snow: 0, n: 0, missing: 0, end: null });
     const d = days.get(date);
-    const p = num(P[i]);
-    if (p == null) {
+    if (snow == null) {
       d.missing++;
-      return;
+      continue;
     }
-    d.snow += splitPrecip(p, num(T[i]), num(RH[i]), mode).snow;
+    d.snow += snow;
     d.n++;
-  });
+    d.end = time;
+  }
+  return days;
+}
+
+export function forecastExtent(days) {
+  let end = null;
+  let total = 0;
+  for (const day of days.values()) {
+    if (!day.n) continue;
+    if (!end || day.end > end) end = day.end;
+    total += day.snow;
+  }
+  return { end, total: end ? total : null };
+}
+
+/** Keep gaps in the timeline but drop trailing dates with no model data. */
+export function comparisonDays(table, now) {
+  let last = '';
+  for (const { top, base } of table) {
+    for (const daily of [top, base]) {
+      for (const [date, day] of daily) if (day.n && date > last) last = date;
+    }
+  }
+  const days = [];
+  for (let d = periodOf(addHours(now, 1)).date; d <= last; d = addDays(d, 1)) days.push(d);
   return days;
 }
 
